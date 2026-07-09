@@ -27,7 +27,11 @@ jobs:
         run: |
           conf=$(node -p "require('./src-tauri/tauri.conf.json').version")
           pkg=$(node -p "require('./package.json').version")
+          # First `version =` after [package]; [lib] below it has none.
+          cargo=$(awk '/^\[package\]/{p=1;next} /^\[/{p=0} p&&/^version *=/{gsub(/[" ]/,"");sub(/^version=/,"");print;exit}' src-tauri/Cargo.toml)
+          echo "tag=$TAG tauri.conf=$conf package.json=$pkg Cargo.toml=$cargo"
           [ "$conf" = "$pkg" ] || { echo "tauri.conf.json $conf != package.json $pkg"; exit 1; }
+          [ "$conf" = "$cargo" ] || { echo "tauri.conf.json $conf != Cargo.toml $cargo"; exit 1; }
           [ "$TAG" = "v$conf" ] || { echo "tag $TAG != v$conf"; exit 1; }
 
       - uses: dtolnay/rust-toolchain@stable
