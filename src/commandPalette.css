@@ -1,0 +1,124 @@
+/* ============================================================
+   Command palette — ⌘K overlay. Reuses the shadcn-ish tokens
+   defined on :root in App.css (--card, --border, --muted, etc.).
+   Sits above the settings modal (z-index 100) at 200.
+   ============================================================ */
+
+.cmd-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 200;
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  padding-top: 12vh;
+  background: rgba(0, 0, 0, 0.4);
+  backdrop-filter: blur(2px);
+}
+
+.cmd-palette {
+  width: 560px;
+  max-width: calc(100vw - 32px);
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  max-height: 60vh;
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow-pop);
+  color: var(--fg);
+  overflow: hidden;
+}
+
+.cmd-input {
+  box-sizing: border-box;
+  width: 100%;
+  padding: 14px 16px;
+  border: none;
+  border-bottom: 1px solid var(--border);
+  background: transparent;
+  color: var(--fg);
+  font-family: var(--sans);
+  font-size: 14px;
+  outline: none;
+}
+.cmd-input::placeholder {
+  color: var(--faint);
+}
+.cmd-input:focus {
+  /* subtle inset ring on focus (optional per spec) */
+  box-shadow: inset 0 -1px 0 0 var(--ring);
+}
+
+.cmd-list {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 6px;
+}
+
+.cmd-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 10px;
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+  user-select: none;
+}
+.cmd-row.selected {
+  background: var(--muted);
+}
+
+.cmd-label {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-size: 13px;
+  color: var(--fg);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.cmd-group {
+  margin-right: 8px;
+  color: var(--faint);
+  font-size: 11.5px;
+}
+
+.cmd-keys {
+  flex: none;
+  display: inline-flex;
+  gap: 4px;
+}
+
+/* Key-caps — small mono faint bordered pills (overrides the sans .kcap in App.css). */
+.cmd-palette kbd.kcap {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  background: var(--muted);
+  color: var(--fg-dim);
+  font-family: var(--mono);
+  font-size: 11px;
+  line-height: 1;
+}
+
+.cmd-empty {
+  padding: 14px 12px;
+  color: var(--faint);
+  font-family: var(--sans);
+  font-size: 13px;
+  text-align: center;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .cmd-row {
+    transition: background 90ms ease;
+  }
+}

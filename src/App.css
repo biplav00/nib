@@ -1,0 +1,1266 @@
+:root {
+  color-scheme: dark;
+  /* Theme-driven chrome tokens (overwritten live by applyChrome / themes.ts).
+     Defaults = Thesis A "Mission Control" so the pre-theme paint already matches. */
+  --bg: #0d0f14;
+  --bar: #14171f;
+  --border: #232833;
+  --fg: #c9d1e0;
+  --fg-dim: #6b7488;
+  --accent: #5aa0e0;
+
+  /* Derived tones — live-update with the theme. Faint raised to ~70% so small dim text
+     clears a legible contrast floor (was 58%, borderline sub-AA). */
+  --faint: color-mix(in srgb, var(--fg-dim) 70%, var(--bg));
+  --line: color-mix(in srgb, var(--border) 80%, var(--bg));
+  --hover: color-mix(in srgb, var(--fg) 6%, transparent);
+
+  /* shadcn/ui shape tokens — neutral, derived from the theme so every theme adapts. */
+  --card: color-mix(in srgb, var(--fg) 4%, var(--bar));
+  --muted: color-mix(in srgb, var(--fg) 9%, var(--bg));
+  /* Accent is committed (Thesis A): the focus ring is the brand sky-blue, not neutral. */
+  --ring: color-mix(in srgb, var(--accent) 65%, transparent);
+  --focus: var(--accent);
+  --radius: 8px;
+  --radius-sm: 6px;
+  --shadow: 0 1px 2px rgba(0, 0, 0, 0.28);
+  --shadow-pop: 0 10px 30px -12px rgba(0, 0, 0, 0.55);
+
+  /* Agent status — the app's entire colour budget. Theme-independent, semantic.
+     Colourblind-safe: idle is teal (not green) so blocked/idle differ in hue for
+     deuteranopes; a per-status glyph (▲◆●✓) backs up the hue everywhere it's shown. */
+  --work: #e0a32e;   /* amber  — running */
+  --idle: #46b8a6;   /* teal   — finished its turn, your move */
+  --block: #e5574b;  /* red    — waiting on you (act now) */
+  --done: #6b7488;   /* slate  — exited, nothing to do */
+
+  /* Git status colours — its own axis, distinct from agent status. */
+  --git-mod: #d7a53c;       /* modified — amber */
+  --git-add: #5fb37a;       /* added    — green */
+  --git-untracked: #6fae8a; /* untracked — muted green */
+  --git-del: #e5574b;       /* deleted  — red */
+
+  /* Type scale — 6 steps on a ~1.2 ratio. Replaces the old 9–15px ad-hoc ramp. */
+  --fs-micro: 11px;   /* labels, counts, meta */
+  --fs-ui: 12px;      /* tabs, buttons, chrome */
+  --fs-body: 13px;    /* terminal, editor, list rows */
+  --fs-section: 16px; /* panel headings */
+  --fs-display: 21px; /* dialog titles */
+  --fs-hero: 28px;    /* reserved for hero moments */
+
+  --sans: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", sans-serif;
+  --mono: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, Consolas, monospace;
+  /* Thesis A commits to monospace chrome — mono is the terminal's native material. */
+  --ui: var(--mono);
+}
+
+html,
+body,
+#root {
+  margin: 0;
+  height: 100%;
+  background: var(--bg);
+  overflow: hidden;
+  font-family: var(--sans);
+}
+
+.app {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+}
+
+/* ============================================================
+   Top strip — shadcn toolbar: ghost icon buttons + pill tabs.
+   ============================================================ */
+.tabbar {
+  display: flex;
+  align-items: center;
+  height: 34px;
+  gap: 3px;
+  /* left pad clears the macOS traffic lights (Overlay titleBarStyle) so tabs and
+     window controls share one bar instead of stacking under a native titlebar. */
+  padding: 0 8px 0 78px;
+  background: var(--bar);
+  border-bottom: 1px solid var(--border);
+  font-family: var(--ui);
+  font-size: var(--fs-ui);
+  overflow-x: auto;
+}
+
+.tab {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 34px;
+  min-width: 96px;
+  max-width: 200px;
+  padding: 0 6px 0 9px;
+  border: none;
+  border-radius: var(--radius-sm) var(--radius-sm) 0 0;
+  background: transparent;
+  color: var(--fg-dim);
+  font-family: inherit;
+  font-size: inherit;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.tab:hover:not(.active) {
+  color: var(--fg);
+  background: var(--hover);
+}
+/* Underline header (B5×B2): faint active fill + full underline coloured by the
+   tab's agent status. The underline is the active marker AND a status readout. */
+.tab.active {
+  color: var(--fg);
+  background: var(--muted);
+}
+/* Underline marker: shown on the active tab AND on any tab running an agent, so
+   a background agent's status is still visible. Colour = agent status; neutral
+   grey when the active tab has no agent. This replaces the per-tab status dot. */
+.tab.active::after,
+.tab.st-working::after,
+.tab.st-idle::after,
+.tab.st-blocked::after,
+.tab.st-done::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 2px;
+  background: var(--faint);
+}
+.tab.st-working::after { background: var(--work); }
+.tab.st-idle::after { background: var(--idle); }
+.tab.st-blocked::after { background: var(--block); }
+.tab.st-done::after { background: var(--done); }
+.tab .tab-num {
+  flex: none;
+  min-width: 11px;
+  text-align: center;
+  color: var(--faint);
+  font-variant-numeric: tabular-nums;
+  font-size: var(--fs-micro);
+}
+.tab.active .tab-num {
+  color: var(--fg-dim);
+}
+/* Agent-status glyph on the tab — colour + shape, so state doesn't ride on the underline alone. */
+.tab-st {
+  flex: none;
+  font-size: var(--fs-micro);
+  line-height: 1;
+  color: var(--faint);
+}
+.tab-st.st-working { color: var(--work); }
+.tab-st.st-idle { color: var(--idle); }
+.tab-st.st-blocked { color: var(--block); }
+.tab-title {
+  flex: 1 1 auto;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+/* inline tab rename (double-click a tab) */
+.tab-rename {
+  flex: 1 1 auto;
+  min-width: 40px;
+  border: none;
+  outline: none;
+  background: var(--bg);
+  color: var(--fg);
+  font: inherit;
+  padding: 1px 4px;
+  border-radius: 4px;
+  box-shadow: inset 0 0 0 1px var(--ring);
+}
+.tab.dragging { opacity: 0.5; }
+.tab-unsaved {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--fg-dim);
+}
+.tab-close {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  border-radius: 4px;
+  color: var(--faint);
+  font-size: var(--fs-body);
+  line-height: 1;
+  opacity: 0;
+  transition: opacity 0.1s ease;
+}
+.tab:hover .tab-close,
+.tab.active .tab-close {
+  opacity: 1;
+}
+.tab-close:hover {
+  color: var(--fg);
+  background: var(--hover);
+}
+
+/* icon / utility buttons in the strip — shadcn ghost buttons */
+.strip-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 28px;
+  border: none;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--fg-dim);
+  cursor: pointer;
+  position: relative;
+}
+.strip-btn:hover,
+.strip-btn.active {
+  color: var(--fg);
+  background: var(--muted);
+}
+.strip-grow {
+  flex: 1;
+}
+/* thin divider between the explorer toggle and the tab list (matches the mock) */
+.strip-sep {
+  flex: none;
+  width: 1px;
+  height: 16px;
+  margin: 0 5px;
+  background: var(--border);
+}
+
+/* new-tab + profile-picker caret */
+.new-tab {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+}
+.new-tab .strip-btn.caret {
+  width: 18px;
+}
+.profile-menu {
+  position: absolute;
+  top: 32px;
+  left: 0;
+  z-index: 60;
+  min-width: 180px;
+  padding: 4px;
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow-pop);
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+.profile-item {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  padding: 6px 8px;
+  border: none;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--fg);
+  font-family: var(--sans);
+  font-size: var(--fs-ui);
+  text-align: left;
+  cursor: pointer;
+}
+.profile-item:hover { background: var(--muted); }
+.profile-item .pm-name { flex: 1 1 auto; }
+.profile-item .pm-shell {
+  flex: none;
+  color: var(--faint);
+  font-family: var(--mono);
+  font-size: var(--fs-micro);
+}
+.nudge-badge {
+  position: absolute;
+  top: 0;
+  right: 0;
+  min-width: 14px;
+  height: 14px;
+  padding: 0 3px;
+  box-sizing: border-box;
+  border-radius: 999px;
+  background: var(--block);
+  color: #fff;
+  font-size: var(--fs-micro);
+  font-weight: 700;
+  line-height: 14px;
+  text-align: center;
+}
+
+/* ============================================================
+   Body: panes on the left, agents dock on the right.
+   ============================================================ */
+.body {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+}
+
+/* File explorer container (left). Tree contents styled in explorer.css. */
+.explorer {
+  width: 240px;
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  background: var(--bar);
+  border-right: 1px solid var(--border);
+  overflow: hidden;
+}
+/* Files | Git switcher at the top of the explorer container. */
+.side-tabs {
+  flex: none;
+  display: flex;
+  gap: 2px;
+  padding: 6px 6px 0;
+  border-bottom: 1px solid var(--line);
+}
+.side-tabs button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 10px;
+  border: none;
+  border-radius: var(--radius-sm) var(--radius-sm) 0 0;
+  background: transparent;
+  color: var(--fg-dim);
+  font-family: var(--ui);
+  font-size: var(--fs-ui);
+  cursor: pointer;
+}
+.side-tabs button:hover { color: var(--fg); }
+.side-tabs button.active {
+  color: var(--fg);
+  background: var(--muted);
+}
+.side-count {
+  font-size: var(--fs-micro);
+  color: var(--faint);
+  font-variant-numeric: tabular-nums;
+}
+.side-panel {
+  flex: 1;
+  min-height: 0;
+  flex-direction: column;
+}
+
+/* Git changes list (inside the explorer's Git tab). */
+.gitchanges { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.gc-body { flex: 1; min-height: 0; overflow-y: auto; padding: 4px 0 8px; }
+.gc-group {
+  padding: 8px 12px 4px;
+  font-family: var(--ui);
+  font-size: var(--fs-micro);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--faint);
+}
+.gc-row {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  width: 100%;
+  padding: 3px 12px;
+  border: none;
+  background: transparent;
+  color: var(--fg);
+  font-size: var(--fs-body);
+  text-align: left;
+  cursor: pointer;
+}
+.gc-row:hover { background: var(--hover); }
+.gc-code {
+  flex: none;
+  width: 12px;
+  text-align: center;
+  font-family: var(--mono);
+  font-size: var(--fs-micro);
+  font-weight: 600;
+}
+.gc-name { flex: none; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.gc-dir {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--faint);
+  font-size: var(--fs-micro);
+}
+
+/* Git colour mapping — shared by the changes list, explorer badges, and gutter. */
+.git-modified, .gc-code.modified { color: var(--git-mod); }
+.git-added, .gc-code.added { color: var(--git-add); }
+.git-untracked, .gc-code.untracked { color: var(--git-untracked); }
+.git-deleted, .gc-code.deleted { color: var(--git-del); }
+.git-dir { color: var(--faint); }
+
+/* Explorer row git badge (M/A/U/D/•) at the right edge. */
+.ft-git {
+  margin-left: auto;
+  padding-left: 6px;
+  flex: none;
+  font-family: var(--mono);
+  font-size: var(--fs-micro);
+  font-weight: 600;
+}
+
+.panes {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+}
+
+.panetree {
+  position: absolute;
+  inset: 0;
+}
+
+.pane-leaf {
+  position: absolute;
+  padding: 4px;
+  box-sizing: border-box;
+  overflow: hidden;
+  /* Match the terminal background so the sub-cell remainder at the bottom of a pane
+     blends instead of showing a dark seam. */
+  background: var(--bg);
+}
+.pane-leaf::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border: 1px solid transparent;
+  pointer-events: none;
+}
+.pane-leaf.focused::after {
+  border-color: color-mix(in srgb, var(--fg) 18%, transparent);
+}
+/* Let xterm size to an exact rows×cellHeight; forcing .xterm to 100% stretched it past
+   the WebGL canvas and left a black strip at the bottom. The viewport still fills for
+   scrolling. */
+.pane-leaf .xterm-viewport {
+  height: 100%;
+}
+/* CodeMirror editor fills its pane. */
+.pane-leaf .cm-editor {
+  height: 100%;
+}
+.pane-leaf .cm-scroller {
+  overflow: auto;
+}
+.editor-msg {
+  padding: 12px 14px;
+  color: var(--fg-dim);
+  font-family: var(--mono);
+  font-size: var(--fs-ui);
+}
+
+/* Editor pane = header bar + CM6 body, flush to the pane edges. */
+.pane-leaf.has-editor {
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+}
+.ed-header {
+  flex: 0 0 30px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 0 12px;
+  background: var(--bar);
+  border-bottom: 1px solid var(--line);
+}
+.ed-left {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
+.ed-name {
+  font-size: var(--fs-ui);
+  color: var(--fg);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ed-dot {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--fg-dim);
+  opacity: 0;
+}
+.ed-header.dirty .ed-dot {
+  opacity: 1;
+}
+.ed-meta {
+  margin-left: auto;
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  font-family: var(--mono);
+  font-size: var(--fs-micro);
+  color: var(--faint);
+}
+/* "changed on disk" pill — shown only on a save conflict (dirty buffer + external edit) */
+.ed-disk {
+  display: none;
+  padding: 1px 6px;
+  border-radius: 999px;
+  font-family: var(--sans);
+  color: var(--work);
+  border: 1px solid color-mix(in srgb, var(--work) 40%, transparent);
+  background: color-mix(in srgb, var(--work) 13%, transparent);
+}
+.ed-header.conflict .ed-disk { display: inline-block; }
+.ed-mount {
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+}
+
+/* Markdown preview toggle button in the editor header. */
+.ed-preview-btn {
+  font-family: var(--sans);
+  font-size: var(--fs-micro);
+  color: var(--faint);
+  padding: 1px 7px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: transparent;
+  cursor: pointer;
+}
+.ed-preview-btn:hover { color: var(--fg); }
+.ed-preview-btn.active {
+  color: var(--fg);
+  border-color: color-mix(in srgb, var(--fg) 40%, transparent);
+  background: color-mix(in srgb, var(--fg) 10%, transparent);
+}
+
+/* Rendered Markdown — hidden until the preview toggle swaps it in for the CM body. */
+.md-preview { display: none; }
+.pane-leaf.preview-on .ed-mount { display: none; }
+.pane-leaf.preview-on .md-preview {
+  display: block;
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 16px 22px;
+  font-family: var(--sans);
+  font-size: var(--fs-body);
+  line-height: 1.6;
+  color: var(--fg);
+}
+.md-preview h1, .md-preview h2, .md-preview h3,
+.md-preview h4, .md-preview h5, .md-preview h6 { margin: 1em 0 0.5em; line-height: 1.25; }
+.md-preview h1 { font-size: 1.7em; }
+.md-preview h2 { font-size: 1.4em; }
+.md-preview h3 { font-size: 1.2em; }
+.md-preview p, .md-preview ul, .md-preview blockquote { margin: 0.6em 0; }
+.md-preview ul { padding-left: 1.4em; }
+.md-preview a { color: var(--accent, #5aa0ff); }
+.md-preview code {
+  font-family: var(--mono);
+  font-size: 0.88em;
+  background: color-mix(in srgb, var(--fg) 10%, transparent);
+  padding: 1px 4px;
+  border-radius: 3px;
+}
+.md-preview pre {
+  background: color-mix(in srgb, var(--fg) 8%, transparent);
+  padding: 10px 12px;
+  border-radius: 5px;
+  overflow-x: auto;
+}
+.md-preview pre code { background: none; padding: 0; }
+.md-preview blockquote {
+  border-left: 3px solid var(--line);
+  padding-left: 12px;
+  color: var(--faint);
+}
+.md-preview hr { border: none; border-top: 1px solid var(--line); margin: 1.2em 0; }
+.md-preview img { max-width: 100%; }
+
+/* PDF viewer — full-height native webview iframe. */
+.pdf-view {
+  flex: 1;
+  min-height: 0;
+  width: 100%;
+  border: none;
+  background: #fff;
+}
+
+.divider {
+  position: absolute;
+  z-index: 5;
+}
+.divider.row {
+  width: 9px;
+  transform: translateX(-50%);
+  cursor: col-resize;
+}
+.divider.col {
+  height: 9px;
+  transform: translateY(-50%);
+  cursor: row-resize;
+}
+/* A persistent hairline down the middle of the grab strip; brightens on hover. */
+.divider::before {
+  content: "";
+  position: absolute;
+  background: var(--border);
+}
+.divider.row::before {
+  left: 50%;
+  top: 0;
+  bottom: 0;
+  width: 1px;
+  transform: translateX(-50%);
+}
+.divider.col::before {
+  top: 50%;
+  left: 0;
+  right: 0;
+  height: 1px;
+  transform: translateY(-50%);
+}
+.divider:hover::before {
+  background: color-mix(in srgb, var(--fg) 25%, transparent);
+}
+
+/* ============================================================
+   Agents dock (right). shadcn: each agent is a Card with a
+   status Badge pill; blocked cards get a destructive border.
+   ============================================================ */
+.dock {
+  width: 296px;
+  flex: none;
+  background: var(--bar);
+  border-left: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  overflow-y: auto;
+}
+
+.dock-head {
+  display: flex;
+  align-items: baseline;
+  gap: 9px;
+  padding: 12px 14px 10px;
+  font-family: var(--ui);
+}
+.dock-head .t {
+  font-size: var(--fs-section);
+  font-weight: 600;
+  letter-spacing: 0.01em;
+  color: var(--fg);
+}
+.dock-head .sum {
+  margin-left: auto;
+  font-size: var(--fs-micro);
+  color: var(--faint);
+  font-variant-numeric: tabular-nums;
+}
+.dock-head .sum b {
+  color: var(--block);
+  font-weight: 600;
+}
+
+.dock-empty {
+  margin: 4px 12px;
+  padding: 18px 14px;
+  border: 1px dashed var(--border);
+  border-radius: var(--radius);
+  font-size: var(--fs-ui);
+  text-align: center;
+  color: var(--faint);
+}
+
+.arow {
+  display: block;
+  margin: 4px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--card);
+  box-shadow: var(--shadow);
+  text-align: left;
+  padding: 0;
+  cursor: pointer;
+  color: var(--fg);
+  width: calc(100% - 20px);
+}
+.arow:hover {
+  border-color: color-mix(in srgb, var(--fg) 22%, var(--border));
+}
+.arow .stripe {
+  display: none; /* shadcn uses a badge, not a status rail */
+}
+.arow.st-block {
+  border-color: color-mix(in srgb, var(--block) 45%, var(--border));
+}
+/* Working agents get a subtle activity sweep along the bottom edge. */
+.arow.st-work {
+  position: relative;
+  overflow: hidden;
+}
+.arow.st-work::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  bottom: 0;
+  height: 2px;
+  width: 40%;
+  background: linear-gradient(90deg, transparent, var(--work));
+  animation: agent-sweep 2.2s ease-in-out infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+  .arow.st-work::after { animation: none; opacity: 0.55; }
+}
+@keyframes agent-sweep {
+  0% { transform: translateX(-110%); }
+  100% { transform: translateX(300%); }
+}
+
+.arow .in {
+  display: block;
+  padding: 10px 12px;
+  min-width: 0;
+}
+
+.arow .l1 {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+/* Status is a glyph, not just a dot — shape backs up hue so blocked/idle stay distinct
+   for colourblind users (▲ blocked · ◆ idle · ● working · ✓ done). */
+.arow .adot {
+  flex: none;
+  width: 12px;
+  text-align: center;
+  font-size: var(--fs-micro);
+  line-height: 1;
+  color: var(--faint);
+}
+.arow .adot::before { content: "•"; }
+.arow.st-block .adot { color: var(--block); }
+.arow.st-block .adot::before { content: "▲"; }
+.arow.st-idle .adot { color: var(--idle); }
+.arow.st-idle .adot::before { content: "◆"; }
+.arow.st-work .adot { color: var(--work); }
+.arow.st-work .adot::before { content: "●"; }
+.arow.st-done .adot { color: var(--done); }
+.arow.st-done .adot::before { content: "✓"; }
+/* just-exited agents fade back — not something you need to act on */
+.arow.st-done { opacity: 0.6; }
+.arow .nm {
+  font-family: var(--ui);
+  font-size: var(--fs-body);
+  font-weight: 600;
+  color: var(--fg);
+}
+/* status word → shadcn Badge pill */
+.arow .stt {
+  font-family: var(--sans);
+  font-size: var(--fs-micro);
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+  padding: 1px 7px;
+  border-radius: 999px;
+  border: 1px solid transparent;
+}
+.arow.st-block .stt {
+  color: var(--block);
+  border-color: color-mix(in srgb, var(--block) 40%, transparent);
+  background: color-mix(in srgb, var(--block) 13%, transparent);
+}
+.arow.st-idle .stt {
+  color: var(--idle);
+  border-color: color-mix(in srgb, var(--idle) 40%, transparent);
+  background: color-mix(in srgb, var(--idle) 13%, transparent);
+}
+.arow.st-work .stt {
+  color: var(--work);
+  border-color: color-mix(in srgb, var(--work) 40%, transparent);
+  background: color-mix(in srgb, var(--work) 13%, transparent);
+}
+.arow.st-done .stt {
+  color: var(--done);
+  border-color: color-mix(in srgb, var(--done) 40%, transparent);
+  background: color-mix(in srgb, var(--done) 13%, transparent);
+}
+.arow .rf {
+  margin-left: auto;
+  font-family: var(--mono);
+  font-size: var(--fs-micro);
+  color: var(--faint);
+  font-variant-numeric: tabular-nums;
+}
+.arow .l2 {
+  display: block;
+  font-family: var(--mono);
+  font-size: var(--fs-micro);
+  color: var(--fg-dim);
+  margin-top: 6px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.arow .l3 {
+  display: flex;
+  gap: 8px;
+  align-items: baseline;
+  margin-top: 5px;
+  font-family: var(--mono);
+  font-size: var(--fs-micro);
+  color: var(--faint);
+}
+.arow .l3 .txt {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.arow .l3 .age {
+  margin-left: auto;
+  flex: none;
+  font-variant-numeric: tabular-nums;
+}
+
+.dock-foot {
+  margin-top: auto;
+  padding: 10px 14px;
+  border-top: 1px solid var(--border);
+  font-family: var(--sans);
+  font-size: var(--fs-micro);
+  color: var(--faint);
+  display: flex;
+  gap: 14px;
+}
+.dock-foot .lg {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.dock-foot .lg i {
+  font-style: normal;
+  font-size: var(--fs-micro);
+  line-height: 1;
+}
+
+/* ============================================================
+   Bottom status bar — shadcn: minimal, muted, sans.
+   ============================================================ */
+.statusbar {
+  display: flex;
+  align-items: center;
+  height: 26px;
+  gap: 12px;
+  padding: 0 12px;
+  background: var(--bar);
+  border-top: 1px solid var(--border);
+  font-family: var(--ui);
+  font-size: var(--fs-micro);
+  color: var(--fg-dim);
+}
+.statusbar .sb {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.statusbar .sb.path {
+  color: var(--fg-dim);
+  font-family: var(--mono);
+  max-width: 55%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  display: block;
+}
+.statusbar .grow {
+  flex: 1;
+}
+/* broadcast-mode indicator — click to stop */
+.statusbar .sb.bcast {
+  color: var(--work);
+  cursor: pointer;
+  font-weight: 600;
+}
+.statusbar .sb.bcast:hover { color: var(--fg); }
+.statusbar .sb.clock {
+  color: var(--fg-dim);
+  font-variant-numeric: tabular-nums;
+  font-family: var(--mono);
+}
+.statusbar .st {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-variant-numeric: tabular-nums;
+}
+.statusbar .st i {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+}
+.statusbar .st.b { color: var(--block); }
+.statusbar .sb.git {
+  gap: 5px;
+  color: var(--faint);
+  font-family: var(--mono);
+}
+.statusbar .sb.git .ab {
+  color: var(--fg-dim);
+  font-variant-numeric: tabular-nums;
+}
+.statusbar .sb.git .dirty {
+  color: var(--git-mod);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Editor git-change gutter — a thin colour bar between line numbers and the text. */
+.cm-diff-gutter {
+  width: 3px;
+  padding: 0;
+}
+.cm-diffmark {
+  width: 3px;
+  height: 100%;
+  min-height: 1em;
+}
+.cm-diffmark.add { background: var(--git-add); }
+.cm-diffmark.mod { background: var(--git-mod); }
+.cm-diffmark.del {
+  background: linear-gradient(var(--git-del), var(--git-del)) bottom / 100% 2px no-repeat;
+}
+
+/* ============================================================
+   In-terminal search bar — shadcn popover
+   ============================================================ */
+.searchbar {
+  position: absolute;
+  top: 10px;
+  right: 14px;
+  z-index: 10;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 5px;
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow-pop);
+}
+.search-input {
+  width: 180px;
+  padding: 6px 9px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--bg);
+  color: var(--fg);
+  font-family: var(--sans);
+  font-size: var(--fs-ui);
+  outline: none;
+}
+.search-input:focus {
+  border-color: color-mix(in srgb, var(--fg) 28%, var(--border));
+  box-shadow: 0 0 0 2px var(--ring);
+}
+.search-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  border: none;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--fg-dim);
+  font-size: var(--fs-body);
+  cursor: pointer;
+}
+.search-btn:hover {
+  background: var(--muted);
+  color: var(--fg);
+}
+
+/* ============================================================
+   Settings modal — shadcn Dialog
+   ============================================================ */
+.modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 100;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(0, 0, 0, 0.5);
+  backdrop-filter: blur(2px);
+}
+.modal {
+  width: 380px;
+  max-width: calc(100vw - 32px);
+  box-sizing: border-box;
+  padding: 20px;
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow-pop);
+  color: var(--fg);
+}
+.modal-title {
+  font-size: var(--fs-section);
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  margin-bottom: 16px;
+}
+
+/* --- Sidebar-based Settings dialog --- */
+.modal.settings-modal {
+  width: 640px;
+  padding: 0;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+.settings-body {
+  display: flex;
+  height: 400px;
+  min-height: 0;
+}
+.settings-nav {
+  flex: 0 0 168px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 14px 10px;
+  background: var(--bar);
+  border-right: 1px solid var(--border);
+}
+.settings-nav-title {
+  padding: 2px 8px 10px;
+  font-size: var(--fs-section);
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  color: var(--fg);
+}
+.settings-nav-item {
+  text-align: left;
+  padding: 7px 9px;
+  border: none;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--fg-dim);
+  font-family: var(--sans);
+  font-size: var(--fs-body);
+  cursor: pointer;
+}
+.settings-nav-item:hover {
+  background: var(--muted);
+  color: var(--fg);
+}
+.settings-nav-item.active {
+  background: var(--muted);
+  color: var(--fg);
+  font-weight: 500;
+}
+.settings-content {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow-y: auto;
+  padding: 20px 22px;
+}
+.settings-section-title {
+  font-size: var(--fs-body);
+  font-weight: 600;
+  color: var(--fg);
+  margin: 0 0 16px;
+}
+.modal-hint {
+  font-size: var(--fs-ui);
+  color: var(--faint);
+  line-height: 1.5;
+}
+.modal-hint code {
+  font-family: var(--mono);
+  font-size: var(--fs-micro);
+  padding: 1px 4px;
+  border-radius: 4px;
+  background: var(--muted);
+  color: var(--fg-dim);
+}
+.settings-empty {
+  font-size: var(--fs-ui);
+  color: var(--faint);
+}
+
+/* Profiles list (read-only; managed in settings.json) */
+.profile-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.profile-card {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 9px 11px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--card);
+}
+.profile-card .pc-name {
+  font-size: var(--fs-ui);
+  font-weight: 600;
+  color: var(--fg);
+}
+.profile-card .pc-cmd {
+  font-family: var(--mono);
+  font-size: var(--fs-micro);
+  color: var(--fg-dim);
+}
+.profile-card .pc-cwd {
+  font-family: var(--mono);
+  font-size: var(--fs-micro);
+  color: var(--faint);
+}
+
+/* Keybindings reference list */
+.key-group {
+  margin-bottom: 18px;
+}
+.key-group-title {
+  font-size: var(--fs-micro);
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--faint);
+  margin-bottom: 6px;
+}
+.key-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 5px 0;
+  border-bottom: 1px solid color-mix(in srgb, var(--border) 55%, transparent);
+}
+.key-row:last-child {
+  border-bottom: none;
+}
+.key-label {
+  flex: 1 1 auto;
+  font-size: var(--fs-body);
+  color: var(--fg);
+}
+.key-combo {
+  flex: none;
+  display: inline-flex;
+  gap: 4px;
+}
+.kcap {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 20px;
+  height: 20px;
+  padding: 0 5px;
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  background: var(--muted);
+  color: var(--fg-dim);
+  font-family: var(--sans);
+  font-size: var(--fs-ui);
+  line-height: 1;
+}
+.settings-modal .modal-actions {
+  margin: 0;
+  padding: 12px 16px;
+  border-top: 1px solid var(--border);
+  background: var(--bar);
+}
+.modal-row {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-bottom: 13px;
+}
+.modal-label {
+  font-size: var(--fs-ui);
+  font-weight: 500;
+  color: var(--fg-dim);
+}
+.modal-input {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--bg);
+  color: var(--fg);
+  font-family: var(--sans);
+  font-size: var(--fs-body);
+  outline: none;
+}
+.modal-input:focus {
+  border-color: color-mix(in srgb, var(--fg) 28%, var(--border));
+  box-shadow: 0 0 0 2px var(--ring);
+}
+.modal-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 18px;
+}
+.modal-spring {
+  flex: 1;
+}
+.modal-btn.ghost {
+  border-color: transparent;
+  background: transparent;
+  color: var(--fg-dim);
+  padding-left: 0;
+}
+.modal-btn.ghost:hover {
+  background: transparent;
+  color: var(--fg);
+  text-decoration: underline;
+}
+.modal-btn {
+  padding: 8px 15px;
+  font-family: var(--sans);
+  font-size: var(--fs-body);
+  font-weight: 500;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--fg);
+  cursor: pointer;
+}
+.modal-btn:hover {
+  background: var(--muted);
+}
+.modal-btn.primary {
+  background: var(--fg);
+  border-color: var(--fg);
+  color: var(--bg);
+  font-weight: 600;
+}
+.modal-btn.primary:hover {
+  background: color-mix(in srgb, var(--fg) 90%, var(--bg));
+}
