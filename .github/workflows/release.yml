@@ -50,5 +50,5 @@ jobs:
         with:
           tagName: ${{ github.ref_name }}
           releaseName: nib ${{ github.ref_name }}
-          releaseDraft: true
+          releaseDraft: false
           args: --target universal-apple-darwin
