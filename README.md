@@ -25,12 +25,20 @@ cargo clippy --manifest-path src-tauri/Cargo.toml -- -D warnings
 ```
 
 ## Releasing
-Bump the version in `package.json`, `src-tauri/tauri.conf.json` and `src-tauri/Cargo.toml`
-(all three must agree — CI enforces it), add a `CHANGELOG.md` entry, then:
-```sh
-git tag v0.2.0 && git push origin v0.2.0
-```
-The `Release` workflow builds the universal DMG and publishes the GitHub release.
+Releases are cut on merge to `main`, driven by the version in the manifests — you never
+push a tag by hand.
+
+1. Bump the version in `package.json`, `src-tauri/tauri.conf.json` and
+   `src-tauri/Cargo.toml`. All three must agree; the build fails otherwise.
+2. Add a matching `## [0.2.0]` section to [CHANGELOG.md](CHANGELOG.md). It becomes the
+   release notes, and a release with no notes fails the build.
+3. Merge to `main`.
+
+The `Release` workflow then tags `v0.2.0`, builds the universal DMG, and publishes the
+GitHub release with those notes attached.
+
+Merges that don't bump the version are skipped cheaply — the gate job notices `v0.1.0` is
+already tagged and never starts the macOS runner.
 
 ## Docs
 - [CHANGELOG.md](CHANGELOG.md) — release history.

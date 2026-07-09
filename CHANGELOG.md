@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+- Releases are now cut automatically on merge to `main` when the manifest version is
+  bumped, instead of by pushing a tag by hand. The `## [<version>]` section of this file
+  is used as the release notes.
+
 ## [0.1.0] - 2026-07-09
 
 First tagged release. Universal macOS DMG, built and published from CI.

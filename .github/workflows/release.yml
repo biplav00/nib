@@ -1,15 +1,67 @@
 name: Release
 
+# Releases are driven by the version in the manifests, not by pushing a tag.
+# Merge to main with a bumped version + a matching CHANGELOG entry, and this
+# builds the DMG, creates tag vX.Y.Z, and publishes the release.
+#
+# There is deliberately no `tags:` trigger: tauri-action creates the tag itself,
+# which would re-trigger this workflow and build the same release twice.
 on:
   push:
-    tags: ["v*"]
+    branches: [main]
 
 permissions:
   contents: write
 
+concurrency:
+  group: release-main
+  cancel-in-progress: false
+
 jobs:
-  macos:
+  # Cheap Linux gate so the expensive macOS runner only starts on a real bump.
+  gate:
+    runs-on: ubuntu-latest
+    outputs:
+      release: ${{ steps.check.outputs.release }}
+      version: ${{ steps.check.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # need tags to know what's already released
+
+      - id: check
+        run: |
+          set -euo pipefail
+          ver=$(node -p "require('./src-tauri/tauri.conf.json').version")
+          pkg=$(node -p "require('./package.json').version")
+          # First `version =` after [package]; the [lib] section below has none.
+          cargo=$(awk '/^\[package\]/{p=1;next} /^\[/{p=0} p&&/^version *=/{gsub(/[" ]/,"");sub(/^version=/,"");print;exit}' src-tauri/Cargo.toml)
+          echo "tauri.conf=$ver package.json=$pkg Cargo.toml=$cargo"
+
+          # A DMG whose filename contradicts its in-app version is worse than no DMG.
+          [ "$ver" = "$pkg" ]   || { echo "::error::tauri.conf.json $ver != package.json $pkg"; exit 1; }
+          [ "$ver" = "$cargo" ] || { echo "::error::tauri.conf.json $ver != Cargo.toml $cargo"; exit 1; }
+          echo "version=$ver" >> "$GITHUB_OUTPUT"
+
+          if git rev-parse -q --verify "refs/tags/v$ver" >/dev/null; then
+            echo "v$ver is already released — no version bump on this merge, skipping."
+            echo "release=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          notes=$(./.github/changelog.sh "$ver")
+          if [ -z "${notes//[[:space:]]/}" ]; then
+            echo "::error::CHANGELOG.md has no '## [$ver]' section; every release needs notes."
+            exit 1
+          fi
+          echo "release=true" >> "$GITHUB_OUTPUT"
+
+  release:
+    needs: gate
+    if: needs.gate.outputs.release == 'true'
     runs-on: macos-latest
+    env:
+      VERSION: ${{ needs.gate.outputs.version }}
     steps:
       - uses: actions/checkout@v4
 
@@ -19,20 +71,14 @@ jobs:
           node-version: 22
           cache: pnpm
 
-      # A tag that disagrees with the manifests ships a DMG whose filename and
-      # in-app version contradict the release it hangs under. Fail before building.
-      - name: Tag must match manifest versions
-        env:
-          TAG: ${{ github.ref_name }}
+      - id: notes
         run: |
-          conf=$(node -p "require('./src-tauri/tauri.conf.json').version")
-          pkg=$(node -p "require('./package.json').version")
-          # First `version =` after [package]; [lib] below it has none.
-          cargo=$(awk '/^\[package\]/{p=1;next} /^\[/{p=0} p&&/^version *=/{gsub(/[" ]/,"");sub(/^version=/,"");print;exit}' src-tauri/Cargo.toml)
-          echo "tag=$TAG tauri.conf=$conf package.json=$pkg Cargo.toml=$cargo"
-          [ "$conf" = "$pkg" ] || { echo "tauri.conf.json $conf != package.json $pkg"; exit 1; }
-          [ "$conf" = "$cargo" ] || { echo "tauri.conf.json $conf != Cargo.toml $cargo"; exit 1; }
-          [ "$TAG" = "v$conf" ] || { echo "tag $TAG != v$conf"; exit 1; }
+          set -euo pipefail
+          {
+            echo 'body<<CHANGELOG_NOTES_EOF'
+            ./.github/changelog.sh "$VERSION"
+            echo 'CHANGELOG_NOTES_EOF'
+          } >> "$GITHUB_OUTPUT"
 
       - uses: dtolnay/rust-toolchain@stable
         with:
@@ -43,7 +89,7 @@ jobs:
 
       - run: pnpm install --frozen-lockfile
 
-      # ponytail: unsigned + un-notarized. Gatekeeper will block on first open
+      # ponytail: unsigned + un-notarized. Gatekeeper blocks on first open
       # (right-click -> Open to bypass). To fix, join the Apple Developer Program
       # and add APPLE_CERTIFICATE / APPLE_CERTIFICATE_PASSWORD / APPLE_SIGNING_IDENTITY
       # / APPLE_ID / APPLE_PASSWORD / APPLE_TEAM_ID as secrets, then reference them
@@ -52,7 +98,8 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
-          tagName: ${{ github.ref_name }}
-          releaseName: nib ${{ github.ref_name }}
+          tagName: v${{ env.VERSION }}
+          releaseName: nib v${{ env.VERSION }}
+          releaseBody: ${{ steps.notes.outputs.body }}
           releaseDraft: false
           args: --target universal-apple-darwin
