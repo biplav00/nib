@@ -27,11 +27,34 @@ const BLOCK_PATTERNS: &[&str] = &[
     "continue?", "proceed?", "press enter to continue", "overwrite?", "(yes/no)",
 ];
 
+/// Fragments that mean the agent is BUSY and does not want you. Agents advertise this in their
+/// footer while a turn is running ("esc to interrupt"), and a spinner frame is the same claim.
+///
+/// This exists because silence is not evidence of idleness. An agent waiting on a slow API call
+/// prints nothing for many seconds, and quiet-time alone would call that "idle — your move".
+/// There is no OS-level fix: an event-loop CLI parked in `kevent` awaiting your keypress and one
+/// awaiting a socket are in the *same syscall*, and macOS exposes no wchan to tell them apart.
+/// So we believe the agent's own claim about itself over an inference from silence.
+///
+/// Erring toward Working is the safe direction: a false Working merely delays a nudge, while a
+/// false Idle is an interruption for an agent that never wanted you.
+const WORK_PATTERNS: &[&str] = &[
+    "esc to interrupt", "esc to cancel", "ctrl+c to cancel", "ctrl-c to cancel",
+    "esc to stop", "thinking", "generating", "working…", "working...",
+];
+
+/// Braille/line spinner frames — an animating spinner means a turn is in flight.
+const SPINNER_FRAMES: &[char] = &[
+    '⠋', '⠙', '⠹', '⠸', '⠼', '⠴', '⠦', '⠧', '⠇', '⠏', '⣾', '⣽', '⣻', '⢿', '⡿', '⣟', '⣯', '⣷',
+];
+
 /// Poll interval. ponytail: fine for a handful of panes; drive it off PTY output activity
 /// instead of a fixed timer if it ever feels laggy.
 const POLL: Duration = Duration::from_millis(800);
-/// Output seen more recently than this ⇒ the agent is actively working.
-const WORKING_WINDOW: Duration = Duration::from_millis(1500);
+/// Output seen more recently than this ⇒ the agent is actively working. Generous: this is the
+/// fallback for agents that print no working indicator at all, and calling a thinking agent
+/// "idle" costs more (a spurious nudge) than taking a few extra seconds to notice a real one.
+const WORKING_WINDOW: Duration = Duration::from_secs(4);
 /// How long a `done` row lingers in the panel after the agent exits before it's dropped.
 /// A handful of poll cycles — long enough to notice, short enough to not clutter.
 const DONE_LINGER: Duration = Duration::from_secs(5);
@@ -182,16 +205,28 @@ fn prompt_region(tail: &[u8]) -> String {
 }
 
 /// Derive an agent's status from its quiet time and the prompt region (see `prompt_region`).
-/// Blocked wins over working: a fresh y/n prompt is recent output but the agent is waiting on
-/// you, not busy.
+///
+/// Precedence, strongest evidence first:
+///   1. Blocked — a confirmation prompt is on screen. Beats everything, including recent
+///      output: the prompt itself *is* recent output, but the agent is waiting on you.
+///   2. Working — the agent says so ("esc to interrupt", a spinner). Beats quiet time, which
+///      is the whole point: a silent agent thinking for 30s is working, not idle.
+///   3. Working — it printed something lately.
+///   4. Idle — quiet, and claiming nothing. Its turn is done; your move.
 fn status_of(quiet: Duration, region: &str) -> Status {
     if BLOCK_PATTERNS.iter().any(|p| region.contains(p)) {
         Status::Blocked
-    } else if quiet < WORKING_WINDOW {
+    } else if says_working(region) || quiet < WORKING_WINDOW {
         Status::Working
     } else {
         Status::Idle
     }
+}
+
+/// Does the agent's own UI claim a turn is in flight?
+fn says_working(region: &str) -> bool {
+    WORK_PATTERNS.iter().any(|p| region.contains(p))
+        || region.chars().any(|c| SPINNER_FRAMES.contains(&c))
 }
 
 /// Resolve pids → process command names via one `ps` call (cross-platform, no extra deps).
@@ -408,6 +443,37 @@ mod tests {
         // A y/n prompt just printed (recent) is blocked, not working.
         assert_eq!(status_of(Duration::from_millis(50), "continue? (y/n)"), Status::Blocked);
         assert_eq!(status_of(Duration::from_secs(9), "overwrite?"), Status::Blocked);
+    }
+
+    #[test]
+    fn silent_thinking_agent_is_working_not_idle() {
+        // THE false-idle bug: an agent waiting on a slow API prints nothing, and quiet-time
+        // alone would call that "idle — your move" and (with notifications on) page you for an
+        // agent that never wanted you. Its own footer says otherwise; believe the footer.
+        let quiet = WORKING_WINDOW + Duration::from_secs(60);
+        let region = prompt_region("✻ Cogitating… (47s · esc to interrupt)".as_bytes());
+        assert_eq!(status_of(quiet, &region), Status::Working);
+
+        // A spinner frame is the same claim.
+        let region = prompt_region("⠹ Running tests".as_bytes());
+        assert_eq!(status_of(quiet, &region), Status::Working);
+    }
+
+    #[test]
+    fn quiet_agent_claiming_nothing_is_idle() {
+        // The genuine "your move" case: turn finished, input prompt showing, no work claimed.
+        let region = prompt_region("│ > Try \"fix the lint errors\"".as_bytes());
+        assert_eq!(status_of(WORKING_WINDOW + Duration::from_secs(1), &region), Status::Idle);
+    }
+
+    #[test]
+    fn blocked_beats_a_working_claim() {
+        // A confirmation prompt can be on screen while the footer still says "esc to interrupt".
+        // Waiting on you outranks any claim of busyness.
+        let region = prompt_region(
+            "│ Do you want to proceed? │\n│ ❯ 1. Yes │\n(esc to interrupt)".as_bytes(),
+        );
+        assert_eq!(status_of(Duration::from_millis(10), &region), Status::Blocked);
     }
 
     #[test]
