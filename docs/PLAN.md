@@ -83,10 +83,23 @@ push).
 Then increments (owner-driven):
 - ~~**splits/panes**~~ ✅ done — `src/panes.ts` (pure tree: split/close/ratio/nextLeaf/
   layoutTree, 10 tests) + flat keyed leaf rendering in `App.tsx` (keep-alive across splits),
-  draggable dividers, Cmd+D/Shift+D split, Cmd+[ /] focus, Cmd+W close pane→tab. Split
-  arrangement is session-only (per-tab active-pane cwd persists; restoring the full split
-  tree across restarts is deferred).
-- **agents panel** → **settings UI** → **themes** (remaining).
+  draggable dividers, Cmd+D/Shift+D split, Cmd+[ /] focus, Cmd+W close pane→tab. The full
+  split tree + per-leaf cwd persist across restarts (`version: 2` state; editor leaves
+  restore as terminals, since open files are transient).
+- ~~**agents panel**~~ ✅ done — `src-tauri/src/agents.rs` (per-pane agent/tool detection off
+  the PTY output tail).
+- ~~**settings UI**~~ ✅ done — `src/Settings.tsx`, backed by the TOML config.
+- ~~**themes**~~ ✅ done — `src/themes.ts`.
+- Also shipped beyond the original plan: file tree explorer (`FileTree.tsx`), command palette
+  (`CommandPalette.tsx`), CodeMirror editor + Markdown render (`editor.ts`, `markdown.ts`),
+  git status/diff (`src-tauri/src/git.rs`), and the CI + auto-release pipeline (v0.1.0 ships a
+  universal macOS DMG).
+
+Remaining: nothing outstanding — the plan is fully built and released (v0.1.0).
+
+Not doing:
+- **Code-signing / notarization** — single-user app; Gatekeeper's first-launch prompt is
+  acceptable. (The README/CHANGELOG "known issue" only matters for other people installing.)
 
 ## Verification (end-to-end)
 - `cargo nextest run` (registry, coalescing, config migration, shell-detect) + `pnpm test`
