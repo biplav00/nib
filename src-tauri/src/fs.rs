@@ -57,7 +57,7 @@ fn sort_entries(entries: &mut [DirEntry]) {
     });
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn list_dir(path: String) -> Result<Vec<DirEntry>, String> {
     let dir = expand_path(&path)?;
     let mut entries = Vec::new();
@@ -83,7 +83,7 @@ pub fn list_dir(path: String) -> Result<Vec<DirEntry>, String> {
     Ok(entries)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn read_file(path: String) -> Result<FileContent, String> {
     let file = expand_path(&path)?;
     let mut f = fs::File::open(&file).map_err(|e| e.to_string())?;
@@ -118,7 +118,7 @@ pub fn read_file(path: String) -> Result<FileContent, String> {
 
 /// Overwrite a file with `content` (the editor's save). Creates the file if missing;
 /// does not create parent directories (you can only edit files that already have a home).
-#[tauri::command]
+#[tauri::command(async)]
 pub fn write_file(path: String, content: String) -> Result<(), String> {
     let file = expand_path(&path)?;
     fs::write(&file, content).map_err(|e| e.to_string())

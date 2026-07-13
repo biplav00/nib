@@ -1221,6 +1221,13 @@ body,
   border-color: color-mix(in srgb, var(--fg) 28%, var(--border));
   box-shadow: 0 0 0 2px var(--ring);
 }
+/* Checkbox in a .modal-row (a column flex) — don't stretch it to the row width. */
+.modal-checkbox {
+  align-self: flex-start;
+  width: 16px;
+  height: 16px;
+  accent-color: var(--fg-dim);
+}
 .modal-actions {
   display: flex;
   align-items: center;

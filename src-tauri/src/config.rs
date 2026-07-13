@@ -34,12 +34,22 @@ pub struct Config {
     /// Override the detected login shell (absolute path). `None` = auto-detect.
     pub shell: Option<String>,
     pub theme: String,
+    /// Render terminals with the WebGL renderer. Off = xterm's DOM renderer: slower on heavy
+    /// output, but a known escape hatch when a GPU/driver combo flickers or renders wrong.
+    #[serde(default = "default_webgl")]
+    pub webgl: bool,
     /// Keyboard-shortcut overrides: combo string → command id. Empty = use defaults.
     #[serde(default)]
     pub keybindings: std::collections::HashMap<String, String>,
     /// Named shell profiles the user can launch. Empty = none configured.
     #[serde(default)]
     pub profiles: Vec<Profile>,
+}
+
+// `#[serde(default)]` on a bool would deserialize a missing `webgl` to false; existing
+// settings.json files predate the field and must keep the renderer they've always had.
+fn default_webgl() -> bool {
+    true
 }
 
 impl Default for Config {
@@ -50,6 +60,7 @@ impl Default for Config {
             font_size: 13,
             shell: None,
             theme: "dark".to_string(),
+            webgl: default_webgl(),
             keybindings: std::collections::HashMap::new(),
             profiles: Vec::new(),
         }
@@ -155,6 +166,7 @@ mod tests {
             font_size: 15,
             shell: Some("/bin/fish".to_string()),
             theme: "light".to_string(),
+            webgl: false,
             keybindings,
             profiles: vec![Profile {
                 name: "bash".to_string(),
@@ -178,6 +190,20 @@ mod tests {
         .unwrap();
         assert!(cfg.keybindings.is_empty());
         assert!(cfg.profiles.is_empty());
+    }
+
+    #[test]
+    fn missing_webgl_defaults_on_not_off() {
+        // A settings.json written before the `webgl` field existed must keep the renderer it
+        // has always had. Plain `#[serde(default)]` on a bool would silently turn it off.
+        let cfg: Config = serde_json::from_str(
+            r#"{"version":1,"font_family":"Menlo","font_size":13,"shell":null,"theme":"dark"}"#,
+        )
+        .unwrap();
+        assert!(cfg.webgl);
+        // An explicit `false` still round-trips as false.
+        let off: Config = serde_json::from_str(r#"{"webgl": false}"#).unwrap();
+        assert!(!off.webgl);
     }
 
     #[test]

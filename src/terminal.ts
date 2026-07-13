@@ -46,6 +46,8 @@ export type OpenOptions = {
   shell?: string;
   /** Terminal color palette. */
   theme: ITheme;
+  /** Use the WebGL renderer. False → xterm's DOM renderer (see Config::webgl). */
+  webgl: boolean;
   /** Consulted for each keydown before the shell sees it (see below). */
   onKey: (e: KeyboardEvent) => boolean;
   /**
@@ -136,10 +138,18 @@ export async function openTerminal(
   term.unicode.activeVersion = "11";
 
   term.open(container);
-  try {
-    term.loadAddon(new WebglAddon());
-  } catch {
-    /* no WebGL — keep the default renderer */
+  if (opts.webgl) {
+    try {
+      const webgl = new WebglAddon();
+      // The webview caps live WebGL contexts (~16) and force-loses the oldest when a new
+      // terminal pushes past it. Panes outlive tab switches, so a long session hits that cap.
+      // xterm's contract: dispose the addon on loss and it falls back to the DOM renderer —
+      // without this the evicted pane keeps a dead renderer and silently stops painting.
+      webgl.onContextLoss(() => webgl.dispose());
+      term.loadAddon(webgl);
+    } catch {
+      /* no WebGL — keep the default renderer */
+    }
   }
 
   // On mount the pane hasn't reached its final layout size yet, but xterm measures its cell
@@ -224,8 +234,27 @@ export async function openTerminal(
     });
   }
 
+  // Flow control (see IN_FLIGHT_CAP in pty.rs): ack each batch once xterm has *parsed* it, not
+  // merely received it — that's what term.write's callback means, and it's the only signal that
+  // tracks the parser rather than the IPC layer. Batches can arrive before create_session has
+  // returned the id, so those acks are held and flushed once it does.
+  let sid: number | undefined;
+  let ackDebt = 0;
+  const ack = (n: number) => {
+    if (sid === undefined) {
+      ackDebt += n;
+      return;
+    }
+    void invoke("ack_pty", { id: sid, n }).catch(() => {
+      /* session closed — the backend drops acks for unknown ids */
+    });
+  };
+
   const output = new Channel<ArrayBuffer>();
-  output.onmessage = (buf) => term.write(new Uint8Array(buf));
+  output.onmessage = (buf) => {
+    const n = buf.byteLength;
+    term.write(new Uint8Array(buf), () => ack(n));
+  };
 
   const sessionId = await invoke<number>("create_session", {
     cols: term.cols,
@@ -235,6 +264,12 @@ export async function openTerminal(
     shell: opts.shell ?? null,
     args: opts.args ?? null,
   });
+  sid = sessionId;
+  if (ackDebt > 0) {
+    const n = ackDebt;
+    ackDebt = 0;
+    ack(n);
+  }
 
   const dataSub = term.onData((data) => {
     void invoke("write_pty", { id: sessionId, data });

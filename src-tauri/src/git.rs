@@ -3,6 +3,7 @@
 //! `git` rather than linking a git library — the app already assumes a real shell environment.
 
 use serde::Serialize;
+use std::path::Path;
 use std::process::Command;
 
 /// Expand a leading `~` to `$HOME`. Mirrors `fs::expand_path` but kept local so this module
@@ -131,7 +132,7 @@ fn parse_branch_header(hdr: &str, st: &mut GitStatus) {
 // ponytail: two `git` subprocesses per call. Fine at UI poll rates (the caller gates the
 // poll on cwd change); filenames-with-newlines aren't handled (-z splits on NUL, but git
 // still can't disambiguate a literal NUL — vanishingly rare, not worth the complexity).
-#[tauri::command]
+#[tauri::command(async)]
 pub fn git_status(path: String) -> GitStatus {
     let dir = expand_path(&path);
     let Some(root) = run(&dir, &["rev-parse", "--show-toplevel"]) else {
@@ -193,11 +194,16 @@ fn parse_diff(stdout: &str) -> Vec<DiffLine> {
 
 /// Per-line git diff of a single file vs HEAD, for the editor's change gutter. Empty if the
 /// file is untracked, unchanged, or not in a repo.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn git_file_diff(path: String) -> Vec<DiffLine> {
     let file = expand_path(&path);
+    // `git -C` takes a directory: run from the file's parent and pass the file as a pathspec.
+    // (Handing `-C` the file itself makes git fatal, which silently yielded an empty gutter.)
+    let Some(dir) = Path::new(&file).parent().and_then(|p| p.to_str()) else {
+        return Vec::new();
+    };
     let Some(out) = run(
-        &file,
+        dir,
         &["--no-pager", "diff", "--no-color", "-U0", "HEAD", "--", &file],
     ) else {
         return Vec::new();
@@ -208,6 +214,50 @@ pub fn git_file_diff(path: String) -> Vec<DiffLine> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// End-to-end against a real repo: `git_file_diff` used to hand `git -C` the *file* path,
+    /// which fatals ("Not a directory"), so it returned an empty Vec on every call and the
+    /// editor gutter was dead. Nothing caught that because nothing ever ran it against git —
+    /// so this drives the real binary, and `parse_diff` finally sees real hunk headers.
+    #[test]
+    fn file_diff_marks_changed_lines_in_a_real_repo() {
+        let dir = std::env::temp_dir().join(format!("nib-git-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let d = dir.to_str().unwrap();
+
+        let git = |args: &[&str]| {
+            let ok = Command::new("git")
+                .arg("-C")
+                .arg(d)
+                .args(args)
+                .output()
+                .unwrap()
+                .status
+                .success();
+            assert!(ok, "git {args:?} failed");
+        };
+        git(&["init", "-q"]);
+        git(&["config", "user.email", "t@t"]);
+        git(&["config", "user.name", "t"]);
+
+        let file = dir.join("a.txt");
+        std::fs::write(&file, "one\ntwo\nthree\n").unwrap();
+        git(&["add", "a.txt"]);
+        git(&["commit", "-qm", "init"]);
+
+        // Unchanged: no markers.
+        let path = file.to_str().unwrap().to_string();
+        assert!(git_file_diff(path.clone()).is_empty());
+
+        // Modify line 2 → exactly one "mod" marker on line 2.
+        std::fs::write(&file, "one\nTWO\nthree\n").unwrap();
+        let diff = git_file_diff(path);
+        assert_eq!(diff.len(), 1, "expected one changed line, got {}", diff.len());
+        assert_eq!((diff[0].line, diff[0].kind), (2, "mod"));
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn parses_branch_ahead_behind() {

@@ -102,7 +102,7 @@ fn drop_leading_orphan_csi(bytes: &[u8]) -> &[u8] {
 /// plain text. Small hand-rolled scanner — enough for tail matching, not a full parser.
 fn strip_ansi(bytes: &[u8]) -> String {
     let bytes = drop_leading_orphan_csi(bytes);
-    let mut out = String::new();
+    let mut out: Vec<u8> = Vec::with_capacity(bytes.len());
     let mut i = 0;
     while i < bytes.len() {
         if bytes[i] == 0x1b {
@@ -131,11 +131,14 @@ fn strip_ansi(bytes: &[u8]) -> String {
                 _ => i += 1, // lone ESC or other — skip the next byte
             }
         } else {
-            out.push(bytes[i] as char);
+            out.push(bytes[i]);
             i += 1;
         }
     }
-    out
+    // Decode as UTF-8, not byte-as-char: `b as char` is Latin-1, so every multi-byte glyph an
+    // agent draws (box-drawing, ❯, ✓, emoji) came out as mojibake in the panel. Lossy because a
+    // tail window can begin mid-codepoint — that's one replacement char, not a garbled line.
+    String::from_utf8_lossy(&out).into_owned()
 }
 
 /// The agent's most recent non-empty output line, for sidebar display. Strips ANSI, takes
@@ -155,11 +158,34 @@ fn last_output_line(tail: &[u8]) -> String {
     }
 }
 
-/// Derive an agent's status from its quiet time and (already ANSI-stripped, lower-cased)
-/// output tail. Blocked wins over working: a fresh y/n prompt is recent output but the
-/// agent is waiting on you, not busy.
-fn status_of(quiet: Duration, tail_lower: &str) -> Status {
-    if BLOCK_PATTERNS.iter().any(|p| tail_lower.contains(p)) {
+/// How many trailing non-empty lines count as "the prompt region" for block detection.
+/// A confirmation prompt is the *last thing on screen*, but agents draw it as a box spanning
+/// several lines (border, question, options, border), so the last line alone isn't enough.
+const PROMPT_LINES: usize = 6;
+
+/// The last few non-empty lines of the tail, ANSI-stripped and lower-cased — where a prompt
+/// actually lives. Block detection must NOT scan the whole tail: once you answered a `(y/n)`,
+/// that text lingers in the tail for hundreds more bytes, and matching it there pins the agent
+/// to `Blocked` while it is busily working. Scoping to the trailing lines means new output
+/// pushes an answered prompt out of the window immediately, which is exactly the semantics
+/// wanted — "is a prompt on screen right now", not "was one ever printed".
+fn prompt_region(tail: &[u8]) -> String {
+    let text = strip_ansi(tail);
+    let mut lines: Vec<&str> = text
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty())
+        .collect();
+    let start = lines.len().saturating_sub(PROMPT_LINES);
+    lines.drain(..start);
+    lines.join("\n").to_lowercase()
+}
+
+/// Derive an agent's status from its quiet time and the prompt region (see `prompt_region`).
+/// Blocked wins over working: a fresh y/n prompt is recent output but the agent is waiting on
+/// you, not busy.
+fn status_of(quiet: Duration, region: &str) -> Status {
+    if BLOCK_PATTERNS.iter().any(|p| region.contains(p)) {
         Status::Blocked
     } else if quiet < WORKING_WINDOW {
         Status::Working
@@ -243,8 +269,7 @@ pub fn spawn_monitor(app: AppHandle) {
                 .iter()
                 .filter_map(|p| {
                     let name = agent_for(comms.get(&p.fg_pid)?)?;
-                    let tail = strip_ansi(&p.tail).to_lowercase();
-                    let status = status_of(p.quiet, &tail);
+                    let status = status_of(p.quiet, &prompt_region(&p.tail));
                     // Reuse the stored start time only while the status is unchanged.
                     let since = match status_since.get(&p.id) {
                         Some((prev, ms)) if *prev == status => *ms,
@@ -289,6 +314,7 @@ pub fn spawn_monitor(app: AppHandle) {
 #[cfg(test)]
 mod tests {
     use super::{
+        prompt_region,
         agent_for, last_output_line, reconcile_done, status_of, strip_ansi, AgentInfo, Status,
         DONE_LINGER, WORKING_WINDOW,
     };
@@ -382,6 +408,52 @@ mod tests {
         // A y/n prompt just printed (recent) is blocked, not working.
         assert_eq!(status_of(Duration::from_millis(50), "continue? (y/n)"), Status::Blocked);
         assert_eq!(status_of(Duration::from_secs(9), "overwrite?"), Status::Blocked);
+    }
+
+    #[test]
+    fn strip_ansi_preserves_utf8() {
+        // Was `bytes[i] as char` (Latin-1), which turned every box-drawing glyph an agent
+        // prints into mojibake ("â•­â”€") in the panel.
+        let raw = "╭─ Continue? ─╮ ✓ ❯".as_bytes();
+        assert_eq!(strip_ansi(raw), "╭─ Continue? ─╮ ✓ ❯");
+        // Coloured, and with a codepoint chopped by the tail boundary → one replacement char,
+        // not a garbled line.
+        assert_eq!(strip_ansi(b"\x1b[32m\xe2\x9c\x93 ok\x1b[0m"), "✓ ok");
+    }
+
+    #[test]
+    fn answered_prompt_does_not_stay_blocked() {
+        // THE bug: block matching used to scan the whole tail, so an already-answered "(y/n)"
+        // kept the agent pinned to Blocked while it was working. Scoped to the trailing lines,
+        // subsequent output pushes it out of the window.
+        let tail = b"Continue? (y/n)\ny\nReading files\nEditing src/main.rs\nRunning tests\n\
+                     All tests passed\nWriting summary\nDone with step 1\n";
+        let region = prompt_region(tail);
+        assert!(!region.contains("(y/n)"), "answered prompt still in region: {region:?}");
+        assert_eq!(status_of(Duration::from_millis(50), &region), Status::Working);
+    }
+
+    #[test]
+    fn multi_line_prompt_box_is_detected() {
+        // Agents draw prompts as boxes — the last *line* is the bottom border, so last-line-only
+        // matching would miss it. The trailing-lines window catches it.
+        let tail = "Edited src/main.rs\n╭────────────────────────╮\n│ Do you want to proceed? │\n\
+                    │  ❯ 1. Yes              │\n│    2. No               │\n╰────────────────────────╯\n"
+            .as_bytes();
+        let region = prompt_region(tail);
+        assert_eq!(status_of(Duration::from_millis(50), &region), Status::Blocked);
+    }
+
+    #[test]
+    fn old_prose_far_back_in_tail_is_not_blocked() {
+        // Prose mentioning a trigger word early in the tail must not block once it has scrolled
+        // out of the prompt region.
+        let mut tail = String::from("I'll ask whether to continue? later on\n");
+        for i in 0..10 {
+            tail.push_str(&format!("step {i} complete\n"));
+        }
+        let region = prompt_region(tail.as_bytes());
+        assert_eq!(status_of(Duration::from_millis(50), &region), Status::Working);
     }
 
     #[test]

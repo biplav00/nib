@@ -8,6 +8,7 @@
 use std::collections::HashMap;
 use std::io::{Read, Write};
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc;
 use std::sync::{Arc, Condvar, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -26,14 +27,44 @@ const SIZE_CAP: usize = 64 * 1024;
 const TIME_CAP: Duration = Duration::from_millis(6);
 const READ_BUF: usize = 8192;
 
+/// Flow control. `channel.send` is fire-and-forget into an unbounded queue, and xterm.js
+/// parses far slower than a PTY can emit — so without a brake, `cat`ting a big file queues
+/// the whole thing in memory (and xterm silently *discards* output past its own 50MB
+/// watermark). The frontend acks each batch once xterm has parsed it (`ack_pty`); the flusher
+/// stops sending past IN_FLIGHT_CAP unacked bytes, the reader stops draining the PTY past
+/// PENDING_CAP buffered bytes, and the kernel then throttles the producer at the tty — which
+/// is how a normal terminal behaves. Memory per session is bounded by the sum of the two.
+const IN_FLIGHT_CAP: usize = 1024 * 1024;
+const PENDING_CAP: usize = 1024 * 1024;
+/// Re-check interval while parked on a cap, so a park can't be lost if a wakeup races the
+/// wait. A webview that stops acking entirely *does* park its session indefinitely — that's
+/// the intended behaviour, and the alternative is the unbounded buffering this exists to kill.
+const BACKPRESSURE_TICK: Duration = Duration::from_millis(100);
+
 struct Session {
-    writer: Box<dyn Write + Send>,
+    /// Input goes to a dedicated writer thread rather than being written inline by the command.
+    /// A write to the PTY master blocks once the slave's input queue fills (~1KB on macOS) and
+    /// the foreground process isn't reading stdin — a paste into a running build. Writing from
+    /// the command would park whichever thread it runs on; doing it from N concurrent async
+    /// tasks would also let keystrokes race and reach the shell out of order. A queue keeps
+    /// `write_pty` non-blocking *and* totally ordered, and the blocking happens on a thread
+    /// that owns nothing else.
+    // ponytail: unbounded queue. It only ever holds what the user typed or pasted, so the
+    // ceiling is the size of one paste; bound it if that ever stops being true.
+    input: mpsc::Sender<Vec<u8>>,
     master: Box<dyn MasterPty + Send>,
     killer: Box<dyn ChildKiller + Send + Sync>,
     /// Latest working directory seen via OSC 7 (best-effort; see `cwd` module).
     cwd: Arc<Mutex<Option<String>>>,
     /// Output activity for agent status detection (see `agents` module).
     activity: Arc<Mutex<Activity>>,
+    /// Bytes sent to the webview but not yet acked as parsed (see IN_FLIGHT_CAP).
+    in_flight: Arc<(Mutex<usize>, Condvar)>,
+    /// Set on teardown to unpark the reader/flusher if they're parked on a backpressure cap —
+    /// a killed child doesn't wake a thread that's waiting on a condvar rather than the PTY.
+    closed: Arc<AtomicBool>,
+    /// The buffer the reader parks on; held here only so teardown can notify it.
+    pending: Arc<(Mutex<Vec<u8>>, Condvar)>,
 }
 
 /// When this session last produced output, plus a small tail of recent bytes (ANSI kept)
@@ -58,7 +89,11 @@ pub struct SessionProbe {
     pub cwd: Option<String>,
 }
 
-const TAIL_CAP: usize = 512;
+/// Bytes of recent output kept per session for agent detection. Must hold the last several
+/// *rendered* lines: agents draw confirmation prompts as boxes, and every glyph carries colour
+/// escapes, so 512B truncated a prompt box mid-draw. Detection scopes matching to the trailing
+/// lines (see `agents::prompt_region`), so a larger window costs nothing in false positives.
+const TAIL_CAP: usize = 8192;
 
 #[derive(Default)]
 pub struct Registry(Mutex<Inner>);
@@ -167,7 +202,18 @@ pub fn create_session(
     drop(pair.slave);
 
     let mut reader = pair.master.try_clone_reader().map_err(|e| e.to_string())?;
-    let writer = pair.master.take_writer().map_err(|e| e.to_string())?;
+    let mut writer = pair.master.take_writer().map_err(|e| e.to_string())?;
+
+    // Writer thread: owns the master's write half and drains the input queue in order. Exits
+    // when the Sender drops with the Session (close_session), which ends the `for` loop.
+    let (input_tx, input_rx) = mpsc::channel::<Vec<u8>>();
+    thread::spawn(move || {
+        for data in input_rx {
+            if writer.write_all(&data).is_err() || writer.flush().is_err() {
+                break;
+            }
+        }
+    });
 
     // Output pipeline (ADR-0002 raw bytes + ADR-0003 coalescing):
     //   reader thread  — blocking PTY reads → append to `pending`, notify.
@@ -176,12 +222,17 @@ pub fn create_session(
     let pending: Arc<(Mutex<Vec<u8>>, Condvar)> =
         Arc::new((Mutex::new(Vec::with_capacity(READ_BUF)), Condvar::new()));
     let done = Arc::new(AtomicBool::new(false));
+    // Set when the output channel dies (webview gone / session torn down), so a thread parked
+    // on a backpressure cap wakes up and exits instead of waiting for an ack that never comes.
+    let closed = Arc::new(AtomicBool::new(false));
+    let in_flight: Arc<(Mutex<usize>, Condvar)> = Arc::new((Mutex::new(0), Condvar::new()));
 
     let cwd_cell: Arc<Mutex<Option<String>>> = Arc::new(Mutex::new(None));
     let activity: Arc<Mutex<Activity>> = Arc::new(Mutex::new(Activity::default()));
 
     let pending_r = pending.clone();
     let done_r = done.clone();
+    let closed_r = closed.clone();
     let cwd_r = cwd_cell.clone();
     let activity_r = activity.clone();
     thread::spawn(move || {
@@ -206,7 +257,16 @@ pub fn create_session(
                         }
                     }
                     let (lock, cv) = &*pending_r;
-                    lock.lock().unwrap().extend_from_slice(&buf[..n]);
+                    let mut guard = lock.lock().unwrap();
+                    // Backpressure: stop draining the PTY master while the buffer is full. The
+                    // tty's own buffer then fills and the kernel blocks the writing process —
+                    // the throttle a real terminal gets for free by simply not reading.
+                    while guard.len() >= PENDING_CAP && !closed_r.load(Ordering::Relaxed) {
+                        let (g, _) = cv.wait_timeout(guard, BACKPRESSURE_TICK).unwrap();
+                        guard = g;
+                    }
+                    guard.extend_from_slice(&buf[..n]);
+                    drop(guard);
                     cv.notify_one();
                 }
             }
@@ -216,9 +276,22 @@ pub fn create_session(
         let _ = child.wait();
     });
 
+    let in_flight_f = in_flight.clone();
+    let closed_f = closed.clone();
+    let pending_s = pending.clone();
     thread::spawn(move || {
         let (lock, cv) = &*pending;
         loop {
+            // Wait for the webview to catch up before queueing more. Without this the send
+            // below is fire-and-forget into an unbounded queue (see IN_FLIGHT_CAP).
+            {
+                let (flock, fcv) = &*in_flight_f;
+                let mut sent = flock.lock().unwrap();
+                while *sent >= IN_FLIGHT_CAP && !closed_f.load(Ordering::Relaxed) {
+                    let (s, _) = fcv.wait_timeout(sent, BACKPRESSURE_TICK).unwrap();
+                    sent = s;
+                }
+            }
             let mut guard = lock.lock().unwrap();
             // Idle: block (no spin) until the reader delivers bytes or the PTY closes.
             while guard.is_empty() && !done.load(Ordering::Relaxed) {
@@ -240,12 +313,27 @@ pub fn create_session(
                     break;
                 }
             }
-            let batch = std::mem::take(&mut *guard);
+            // Clamp to SIZE_CAP. Taking the whole buffer was fine when the flusher never
+            // parked, but under backpressure the reader fills `pending` to PENDING_CAP while
+            // the flusher waits — so an unclamped take would ship ~1MB chunks. xterm parses a
+            // chunk synchronously before yielding, so that pins the main thread for the whole
+            // parse: a latency regression invisible to a memory measurement.
+            let take = guard.len().min(SIZE_CAP);
+            let batch: Vec<u8> = guard.drain(..take).collect();
             drop(guard);
+            // The reader may be parked waiting for room — draining freed some.
+            cv.notify_one();
+
+            let n = batch.len();
+            *in_flight_f.0.lock().unwrap() += n;
             if channel.send(Response::new(batch)).is_err() {
                 break;
             }
         }
+        // Unpark the reader if it's stuck at PENDING_CAP — nothing will drain this session
+        // again. (No notify on `in_flight`: this thread is its only waiter.)
+        closed_f.store(true, Ordering::Relaxed);
+        pending.1.notify_one();
     });
 
     let mut inner = registry.0.lock().unwrap();
@@ -253,16 +341,48 @@ pub fn create_session(
     let id = inner.next_id;
     inner
         .sessions
-        .insert(id, Session { writer, master: pair.master, killer, cwd: cwd_cell, activity });
+        .insert(id, Session {
+            input: input_tx,
+            master: pair.master,
+            killer,
+            cwd: cwd_cell,
+            activity,
+            in_flight,
+            closed,
+            pending: pending_s,
+        });
     Ok(id)
 }
 
+/// The frontend calls this once xterm.js has parsed a batch, releasing that many bytes of the
+/// session's flow-control window (see IN_FLIGHT_CAP). Deliberately *not* `async`: it's a lock
+/// and a subtraction, and spawning a task per output batch would cost more than it does.
+#[tauri::command]
+pub fn ack_pty(registry: State<Registry>, id: SessionId, n: usize) {
+    let in_flight = {
+        let inner = registry.0.lock().unwrap();
+        match inner.sessions.get(&id) {
+            Some(s) => Arc::clone(&s.in_flight),
+            None => return, // session closed while a batch was still in the webview
+        }
+    };
+    let (lock, cv) = &*in_flight;
+    let mut sent = lock.lock().unwrap();
+    *sent = sent.saturating_sub(n);
+    cv.notify_one();
+}
+
+/// Queue input for the shell. Deliberately a plain (main-thread) command: it only hands the
+/// bytes to the session's writer thread, so it never blocks — and staying on the main thread is
+/// what guarantees keystrokes reach the PTY in the order the webview sent them. Making this
+/// `(async)` would spawn a task per keystroke, and concurrent tasks racing for the writer can
+/// deliver characters out of order.
 #[tauri::command]
 pub fn write_pty(registry: State<Registry>, id: SessionId, data: String) -> Result<(), String> {
-    let mut inner = registry.0.lock().unwrap();
-    if let Some(s) = inner.sessions.get_mut(&id) {
-        s.writer.write_all(data.as_bytes()).map_err(|e| e.to_string())?;
-        s.writer.flush().map_err(|e| e.to_string())?;
+    let inner = registry.0.lock().unwrap();
+    if let Some(s) = inner.sessions.get(&id) {
+        // Fails only if the writer thread is gone (session tearing down) — nothing to do.
+        let _ = s.input.send(data.into_bytes());
     }
     Ok(())
 }
@@ -288,6 +408,12 @@ pub fn close_session(registry: State<Registry>, id: SessionId) {
     let mut inner = registry.0.lock().unwrap();
     if let Some(mut s) = inner.sessions.remove(&id) {
         let _ = s.killer.kill();
+        // Killing the child wakes the reader only if it's blocked *reading*. If it (or the
+        // flusher) is parked on a backpressure cap — closing a tab mid-firehose — the condvar
+        // is the only way out, and without this both threads would park forever.
+        s.closed.store(true, Ordering::Relaxed);
+        s.pending.1.notify_one();
+        s.in_flight.1.notify_one();
     }
 }
 

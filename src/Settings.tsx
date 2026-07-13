@@ -15,6 +15,7 @@ type Config = {
   font_size: number;
   shell: string | null;
   theme: string;
+  webgl: boolean;
   // Managed via settings.json (Zed-style); preserved verbatim across a dialog Save.
   keybindings: Record<string, string>;
   profiles: Profile[];
@@ -51,6 +52,7 @@ export default function Settings(props: {
   const [fontSize, setFontSize] = createSignal(props.config.font_size);
   const [shell, setShell] = createSignal(props.config.shell ?? "");
   const [theme, setTheme] = createSignal(props.config.theme);
+  const [webgl, setWebgl] = createSignal(props.config.webgl);
   const [section, setSection] = createSignal<SectionId>("appearance");
 
   const save = () => {
@@ -61,6 +63,7 @@ export default function Settings(props: {
       font_size: clampSize(fontSize()),
       shell: trimmedShell === "" ? null : trimmedShell,
       theme: theme(),
+      webgl: webgl(),
       // Preserve settings.json-managed fields the dialog doesn't edit.
       keybindings: props.config.keybindings,
       profiles: props.config.profiles,
@@ -145,6 +148,20 @@ export default function Settings(props: {
                   onInput={(e) => setShell(e.currentTarget.value)}
                 />
                 <span class="modal-hint">Absolute path to a login shell, e.g. /bin/zsh. Leave blank to auto-detect.</span>
+              </label>
+              <label class="modal-row">
+                <span class="modal-label">WebGL renderer</span>
+                <input
+                  class="modal-checkbox"
+                  type="checkbox"
+                  checked={webgl()}
+                  onChange={(e) => setWebgl(e.currentTarget.checked)}
+                />
+                <span class="modal-hint">
+                  Fast GPU rendering. Turn off if the terminal flickers or renders wrong — the DOM
+                  renderer is slower on heavy output but works everywhere. Applies to panes opened
+                  after saving.
+                </span>
               </label>
             </Show>
 

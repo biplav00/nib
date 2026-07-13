@@ -70,6 +70,7 @@ type Config = {
   // combo → commandId overrides, merged over the built-in KEYMAP (edit in settings.json).
   keybindings: Record<string, string>;
   profiles: Profile[];
+  webgl: boolean;
 };
 
 // Persisted per-tab layout: the whole pane split-tree + per-leaf cwd, so splits survive
@@ -98,6 +99,7 @@ const DEFAULT_CONFIG: Config = {
   theme: "dark",
   keybindings: {},
   profiles: [],
+  webgl: true,
 };
 
 // Built-in keybindings. User overrides from settings.json (`keybindings`) merge over these.
@@ -833,6 +835,7 @@ function App() {
     shell: leafShell.get(leafId) ?? cfg.shell ?? undefined,
     args: leafArgs.get(leafId),
     theme: themeById(cfg.theme).xterm,
+    webgl: cfg.webgl,
     onKey,
     onOpenPath: (p) => void openPathToken(p, leafId),
     // Broadcast mode: mirror this pane's keystrokes to every sibling pane in its tab.
