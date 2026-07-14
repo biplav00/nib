@@ -1505,7 +1505,15 @@ function App() {
         <CommandPalette
           commands={paletteCommands()}
           onRun={(id) => registry.run(id)}
-          onClose={() => setPaletteOpen(false)}
+          // Hand focus back to the pane, as closeSearch does. Without this the palette takes
+          // the keyboard and never returns it: shortcuts still work (the keydown listener is
+          // on window) but typing goes nowhere until you click a pane. The palette closes
+          // BEFORE it runs the command, and focusLeaf focuses in a microtask, so a command
+          // that focuses something else (view.search) still wins — its microtask queues later.
+          onClose={() => {
+            setPaletteOpen(false);
+            activate(state.activeId);
+          }}
         />
       </Show>
     </div>
