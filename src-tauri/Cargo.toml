@@ -1,6 +1,6 @@
 [package]
 name = "nib"
-version = "0.1.0"
+version = "0.1.1"
 description = "Fast lightweight GUI terminal"
 authors = ["Biplav Subedi"]
 license = "MIT"
