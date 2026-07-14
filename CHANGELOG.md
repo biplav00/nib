@@ -7,14 +7,47 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-### Fixed
-- Markdown preview joined hard-wrapped paragraphs incorrectly: each source line became its
-  own paragraph, so every wrapped paragraph rendered as fragments.
+## [0.1.2] - 2026-07-14
+
+**Your files are safe now.** A whole-codebase review found four ways nib could silently lose
+or corrupt work you were editing. If you use the editor at all, take this update.
+
+### Fixed — data loss
+- **A failed save destroyed the file it was saving.** Writes truncated the target *before*
+  writing, so a save interrupted by a full disk, a crash, or power loss left the file empty
+  or half-written with the old content gone — and silently, with no error shown. Saves are
+  now atomic: written to a temp file, flushed to disk, then renamed over the target, so the
+  file always holds either the old bytes or the new ones. `settings.json` is written the
+  same way.
+- **Editing a non-UTF-8 file corrupted it.** A Latin-1/CP1252 file — an exported CSV, older
+  source with accented comments — opened as ordinary editable text, but every non-ASCII byte
+  had already been replaced with `�`. Saving wrote that back over the original, mangling the
+  whole file, not just the line you touched (a bare Cmd+S with no edits at all was enough).
+  Such files now open read-only, so a save cannot reach them.
+- **Cmd+Q threw away unsaved changes without asking.** The unsaved-changes prompt guarded
+  closing a pane or a tab, but nothing guarded quitting the app or clicking the window's
+  close button. Both now prompt.
+- **A keystroke typed while a save was in flight was silently discarded.** The editor marked
+  the buffer clean as soon as the write finished, so a character landing during the write
+  looked saved, and closing the pane dropped it with no prompt.
+
+### Fixed — other
+- A typo in a hand-edited `settings.json` silently reset the running app to defaults, and
+  saving from the Settings dialog then overwrote your file — losing your keybindings and
+  profiles. A parse error now leaves the running config alone, and a corrupt file is backed
+  up to `settings.json.bak` before the app falls back to defaults.
+- Renaming a tab no longer lets shortcuts through to the app underneath: Cmd+V pasted the
+  clipboard into the shell, and Cmd+W closed the pane out from under the rename box.
+- Opening a second file while an editor pane was still loading left the previous file's
+  contents on screen under the new file's name.
+- Markdown preview rendered each source line as its own paragraph, so hard-wrapped
+  paragraphs came out as fragments.
 - Markdown preview applied emphasis inside inline code, so `` `nib_<version>_universal.dmg` ``
-  lost its underscores and rendered as *nib&lt;version&gt;universal.dmg*.
-- The editor header overlapped its own text in a narrow pane — the "Preview" button drew on
-  top of the language label, because the left group could collapse while its buttons could
-  not. The file metadata now yields instead of the controls.
+  lost its underscores.
+- The command palette took the keyboard and never gave it back — after closing it, typing did
+  nothing until you clicked a pane.
+- The editor header overlapped its own text in a narrow pane, drawing the "Preview" button on
+  top of the language label.
 
 ## [0.1.1] - 2026-07-14
 
@@ -75,6 +108,7 @@ First tagged release. Universal macOS DMG, built and published from CI.
 - The app is **not code-signed or notarized**. macOS Gatekeeper blocks it on first
   launch; open it once via right-click → Open. See [README](README.md#install).
 
-[Unreleased]: https://github.com/biplav00/nib/compare/v0.1.1...HEAD
+[Unreleased]: https://github.com/biplav00/nib/compare/v0.1.2...HEAD
+[0.1.2]: https://github.com/biplav00/nib/compare/v0.1.1...v0.1.2
 [0.1.1]: https://github.com/biplav00/nib/compare/v0.1.0...v0.1.1
 [0.1.0]: https://github.com/biplav00/nib/releases/tag/v0.1.0
