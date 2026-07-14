@@ -123,9 +123,23 @@ fn drop_leading_orphan_csi(bytes: &[u8]) -> &[u8] {
 
 /// Strip ANSI escape sequences (CSI/OSC and lone escapes) so prompt text can be matched as
 /// plain text. Small hand-rolled scanner — enough for tail matching, not a full parser.
+///
+/// Horizontal cursor motion is rendered as spaces rather than dropped. A TUI agent lays its
+/// footer out by *jumping to a column* (`CSI n G`) instead of printing padding — a real capture
+/// of Claude Code has 147 column-jumps and 32 cursor-forwards in 8 seconds. Discarding them
+/// welds the words together, which is why the panel read "Entertoconfirm·Esctocancel".
 fn strip_ansi(bytes: &[u8]) -> String {
     let bytes = drop_leading_orphan_csi(bytes);
     let mut out: Vec<u8> = Vec::with_capacity(bytes.len());
+    // Column of the next character on the current line, so a jump knows how far to pad.
+    // Counted in chars (UTF-8 lead bytes), so a multi-byte glyph is one column.
+    let mut col: usize = 0;
+    let pad_to = |out: &mut Vec<u8>, col: &mut usize, target: usize| {
+        while *col < target {
+            out.push(b' ');
+            *col += 1;
+        }
+    };
     let mut i = 0;
     while i < bytes.len() {
         if bytes[i] == 0x1b {
@@ -134,8 +148,42 @@ fn strip_ansi(bytes: &[u8]) -> String {
                 Some(b'[') => {
                     // CSI: params/intermediates until a final byte 0x40..=0x7e.
                     i += 1;
+                    let params_start = i;
                     while i < bytes.len() && !(0x40..=0x7e).contains(&bytes[i]) {
                         i += 1;
+                    }
+                    let final_byte = bytes.get(i).copied();
+                    let params: Vec<Option<usize>> = std::str::from_utf8(&bytes[params_start..i])
+                        .unwrap_or("")
+                        .split(';')
+                        .map(|s| s.parse().ok())
+                        .collect();
+                    let n = params.first().copied().flatten();
+                    match final_byte {
+                        // CHA / HPA — jump to an absolute column (1-based). Pad out to it.
+                        // A leftward jump can't be un-written, so it's ignored.
+                        Some(b'G') | Some(b'`') => {
+                            let target = n.unwrap_or(1).saturating_sub(1);
+                            pad_to(&mut out, &mut col, target);
+                        }
+                        // CUF — move right n columns (default 1).
+                        Some(b'C') => {
+                            let target = col + n.unwrap_or(1);
+                            pad_to(&mut out, &mut col, target);
+                        }
+                        // CUP — absolute row;col. A full-screen TUI draws with these and emits
+                        // no newlines at all (a real capture of Claude Code has ZERO), so
+                        // without this the whole screen welds into one line and there is no
+                        // "last line" to show. Treat a row move as a line break.
+                        // ponytail: an approximation, not a screen buffer — good enough to pick
+                        // the last line and the prompt region, which is all this is used for.
+                        Some(b'H') | Some(b'f') => {
+                            out.push(b'\n');
+                            col = 0;
+                            let target = params.get(1).copied().flatten().unwrap_or(1);
+                            pad_to(&mut out, &mut col, target.saturating_sub(1));
+                        }
+                        _ => {}
                     }
                     i += 1; // consume the final byte
                 }
@@ -153,7 +201,20 @@ fn strip_ansi(bytes: &[u8]) -> String {
                 }
                 _ => i += 1, // lone ESC or other — skip the next byte
             }
+        } else if bytes[i] == b'\r' {
+            // A screen-drawing TUI emits no newlines (the capture has zero) — it returns to
+            // column 0 with CR and positions with CUP. Rust's `str::lines()` splits only on
+            // '\n', so a bare CR left the whole screen welded into a single line with no
+            // meaningful "last line" to show. Treat it as a line break.
+            out.push(b'\n');
+            col = 0;
+            i += 1;
         } else {
+            if bytes[i] == b'\n' {
+                col = 0;
+            } else if bytes[i] & 0xc0 != 0x80 {
+                col += 1; // UTF-8 lead byte ⇒ one more column (continuations don't count)
+            }
             out.push(bytes[i]);
             i += 1;
         }
@@ -443,6 +504,33 @@ mod tests {
         // A y/n prompt just printed (recent) is blocked, not working.
         assert_eq!(status_of(Duration::from_millis(50), "continue? (y/n)"), Status::Blocked);
         assert_eq!(status_of(Duration::from_secs(9), "overwrite?"), Status::Blocked);
+    }
+
+    #[test]
+    fn column_jumps_become_spaces_not_welded_words() {
+        // Agents lay out a footer by jumping to a column (CSI n G) rather than printing padding.
+        // Dropping those sequences produced "Entertoconfirm·Esctocancel" in the panel.
+        let raw = b"\x1b[1GEnter\x1b[7Gto\x1b[10Gconfirm\x1b[18G\xc2\xb7\x1b[20GEsc\x1b[24Gto\x1b[27Gcancel";
+        let out = strip_ansi(raw);
+        assert_eq!(out, "Enter to confirm · Esc to cancel");
+        assert_eq!(last_output_line(raw), "Enter to confirm · Esc to cancel");
+    }
+
+    #[test]
+    fn cursor_forward_becomes_spaces() {
+        // CUF (CSI n C) is the other way agents space things out; default param is 1.
+        assert_eq!(strip_ansi(b"a\x1b[3Cb"), "a   b");
+        assert_eq!(strip_ansi(b"a\x1b[Cb"), "a b");
+    }
+
+    #[test]
+    fn column_tracking_survives_colour_and_newlines() {
+        // Colour codes must not advance the column, and a newline resets it.
+        // "ok" fills columns 1-2, so a jump to column 6 pads columns 3,4,5 — three spaces.
+        assert_eq!(strip_ansi(b"\x1b[32mok\x1b[0m\x1b[6Gnext"), "ok   next");
+        assert_eq!(strip_ansi(b"one\nx\x1b[4Gy"), "one\nx  y");
+        // A leftward jump can't be un-written — it must not corrupt the line.
+        assert_eq!(strip_ansi(b"abcdef\x1b[2Gz"), "abcdefz");
     }
 
     #[test]
