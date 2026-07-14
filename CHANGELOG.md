@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- Markdown preview joined hard-wrapped paragraphs incorrectly: each source line became its
+  own paragraph, so every wrapped paragraph rendered as fragments.
+- Markdown preview applied emphasis inside inline code, so `` `nib_<version>_universal.dmg` ``
+  lost its underscores and rendered as *nib&lt;version&gt;universal.dmg*.
+- The editor header overlapped its own text in a narrow pane — the "Preview" button drew on
+  top of the language label, because the left group could collapse while its buttons could
+  not. The file metadata now yields instead of the controls.
+
 ## [0.1.1] - 2026-07-14
 
 Correctness and performance. One feature in the app had never worked at all, and the

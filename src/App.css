@@ -483,11 +483,16 @@ body,
   background: var(--bar);
   border-bottom: 1px solid var(--line);
 }
+/* `min-width: 0` lets this collapse so .ed-name can ellipsize — but the dot and the Preview
+   button can't shrink, so in a narrow pane they used to paint outside the collapsed box and
+   land on top of .ed-meta ("Preview" superimposed on "Markdown"). Claim the free space, and
+   let .ed-meta be the thing that gives way. */
 .ed-left {
   display: flex;
   align-items: center;
   gap: 7px;
   min-width: 0;
+  flex: 1 1 auto;
 }
 .ed-name {
   font-size: var(--fs-ui);
@@ -507,15 +512,20 @@ body,
 .ed-header.dirty .ed-dot {
   opacity: 1;
 }
+/* Informational only (language, cursor position, indent) — it yields first when the pane is
+   narrow, clipping from the right rather than shoving the filename and Preview button. */
 .ed-meta {
   margin-left: auto;
-  flex: none;
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
   display: flex;
   align-items: center;
   gap: 12px;
   font-family: var(--mono);
   font-size: var(--fs-micro);
   color: var(--faint);
+  white-space: nowrap;
 }
 /* "changed on disk" pill — shown only on a save conflict (dirty buffer + external edit) */
 .ed-disk {
@@ -536,6 +546,8 @@ body,
 
 /* Markdown preview toggle button in the editor header. */
 .ed-preview-btn {
+  flex: none; /* a control, not filler — never squeeze it */
+  white-space: nowrap;
   font-family: var(--sans);
   font-size: var(--fs-micro);
   color: var(--faint);
