@@ -538,6 +538,18 @@ body,
   background: color-mix(in srgb, var(--work) 13%, transparent);
 }
 .ed-header.conflict .ed-disk { display: inline-block; }
+/* "save failed" pill — shown when a write was rejected (disk full, read-only dir, perms).
+   Red, because the buffer looks saved (dirty dot) but isn't. Hover shows the backend error. */
+.ed-saveerr {
+  display: none;
+  padding: 1px 6px;
+  border-radius: 999px;
+  font-family: var(--sans);
+  color: var(--danger, #f87171);
+  border: 1px solid color-mix(in srgb, var(--danger, #f87171) 45%, transparent);
+  background: color-mix(in srgb, var(--danger, #f87171) 15%, transparent);
+}
+.ed-header.save-failed .ed-saveerr { display: inline-block; }
 .ed-mount {
   flex: 1;
   min-height: 0;

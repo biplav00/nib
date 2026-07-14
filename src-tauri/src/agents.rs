@@ -121,6 +121,10 @@ fn drop_leading_orphan_csi(bytes: &[u8]) -> &[u8] {
     }
 }
 
+/// Upper bound on how far one cursor-motion escape may pad. Bounds the memory a single
+/// (possibly hostile) escape sequence can allocate; far wider than any real prompt line.
+const MAX_COL: usize = 4096;
+
 /// Strip ANSI escape sequences (CSI/OSC and lone escapes) so prompt text can be matched as
 /// plain text. Small hand-rolled scanner — enough for tail matching, not a full parser.
 ///
@@ -135,6 +139,10 @@ fn strip_ansi(bytes: &[u8]) -> String {
     // Counted in chars (UTF-8 lead bytes), so a multi-byte glyph is one column.
     let mut col: usize = 0;
     let pad_to = |out: &mut Vec<u8>, col: &mut usize, target: usize| {
+        // Clamp the jump. This runs on untrusted PTY output every monitor poll, so a hostile
+        // `\x1b[999999999G` would otherwise pad ~1GB of spaces and OOM the app. No real prompt
+        // line is anywhere near MAX_COL columns wide.
+        let target = target.min(*col + MAX_COL);
         while *col < target {
             out.push(b' ');
             *col += 1;
@@ -166,9 +174,10 @@ fn strip_ansi(bytes: &[u8]) -> String {
                             let target = n.unwrap_or(1).saturating_sub(1);
                             pad_to(&mut out, &mut col, target);
                         }
-                        // CUF — move right n columns (default 1).
+                        // CUF — move right n columns (default 1). saturating_add so a huge n
+                        // can't overflow usize (pad_to then clamps the result to MAX_COL).
                         Some(b'C') => {
-                            let target = col + n.unwrap_or(1);
+                            let target = col.saturating_add(n.unwrap_or(1));
                             pad_to(&mut out, &mut col, target);
                         }
                         // CUP — absolute row;col. A full-screen TUI draws with these and emits
@@ -412,7 +421,7 @@ mod tests {
     use super::{
         prompt_region,
         agent_for, last_output_line, reconcile_done, status_of, strip_ansi, AgentInfo, Status,
-        DONE_LINGER, WORKING_WINDOW,
+        DONE_LINGER, MAX_COL, WORKING_WINDOW,
     };
     use crate::pty::SessionId;
     use std::collections::HashMap;
@@ -514,6 +523,16 @@ mod tests {
         let out = strip_ansi(raw);
         assert_eq!(out, "Enter to confirm · Esc to cancel");
         assert_eq!(last_output_line(raw), "Enter to confirm · Esc to cancel");
+    }
+
+    #[test]
+    fn oversized_column_jump_is_clamped_not_gigabytes() {
+        // A hostile `\x1b[999999999G` in PTY output must not pad ~1GB of spaces and OOM the
+        // app (this runs on every monitor poll). Clamp to MAX_COL. Same for CUF overflow.
+        assert!(strip_ansi(b"\x1b[999999999GX").len() <= MAX_COL + 2);
+        assert!(strip_ansi(b"a\x1b[18446744073709551615CX").len() <= MAX_COL + 2);
+        // CUP row;col with an absurd column is clamped too.
+        assert!(strip_ansi(b"\x1b[1;999999999HX").len() <= MAX_COL + 3);
     }
 
     #[test]

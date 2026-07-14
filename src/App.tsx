@@ -988,12 +988,14 @@ function App() {
       const diskEl = document.createElement("span");
       diskEl.className = "ed-disk";
       diskEl.textContent = "changed on disk";
+      const saveErrEl = document.createElement("span");
+      saveErrEl.className = "ed-saveerr";
       const langEl = document.createElement("span");
       const posEl = document.createElement("span");
       const indEl = document.createElement("span");
       const meta = document.createElement("div");
       meta.className = "ed-meta";
-      meta.append(diskEl, langEl, posEl, indEl);
+      meta.append(saveErrEl, diskEl, langEl, posEl, indEl);
       header.append(left, meta);
 
       const body = document.createElement("div");
@@ -1020,6 +1022,13 @@ function App() {
         // Auto-reloaded (no local edits) → clear the flag; conflict (dirty + disk changed) →
         // show the "changed on disk" pill so the user knows saving will overwrite.
         onExternalChange: ({ reloaded }) => header.classList.toggle("conflict", !reloaded),
+        // Show a "save failed" pill on a rejected write (the dirty dot alone reads as
+        // "unsaved", not "couldn't save"). Cleared on the next successful save.
+        onSaveError: (message) => {
+          header.classList.toggle("save-failed", message !== null);
+          saveErrEl.textContent = message ? "save failed" : "";
+          saveErrEl.title = message ?? "";
+        },
       });
       if (token.cancelled) return void ed.dispose(); // pane closed mid-mount — don't register
       editors.set(leafId, ed);

@@ -43,6 +43,10 @@ export type EditorOptions = {
   onCursor?: (pos: { line: number; col: number }) => void;
   onMeta?: (meta: { language: string; indent: string }) => void;
   onExternalChange?: (info: { reloaded: boolean }) => void;
+  /// A save failed (disk full, read-only dir, permissions) with the backend's message, or
+  /// null once a save succeeds. Atomic writes mean the file is untouched on failure — the
+  /// buffer stays dirty — but the user needs to be told the save didn't land.
+  onSaveError?: (message: string | null) => void;
 };
 
 /** Rough luminance test so the CM6 theme flags itself dark/light correctly. */
@@ -215,11 +219,16 @@ export async function openEditor(parent: HTMLElement, opts: EditorOptions): Prom
   const save = async () => {
     if (!editableNow) return; // no-op for read-only (binary/truncated) files
     const written = view.state.doc.toString();
-    await invoke("write_file", { path: curPath, content: written });
-    // Bookkeeping must only run on success (a rejected write skips it, so dirty stays
-    // true and `loaded` keeps pointing at what's really on disk), and dirty must be
-    // derived from the live doc, not forced false — a keystroke landing while
-    // write_file was in flight used to be marked clean and silently lost on close.
+    try {
+      await invoke("write_file", { path: curPath, content: written });
+    } catch (e) {
+      // Report the failure, then re-throw so the quit/close Save-all path still sees the
+      // rejection and aborts instead of discarding the buffer. Bookkeeping below is skipped,
+      // so dirty stays true and `loaded` keeps pointing at what's really on disk.
+      opts.onSaveError?.(String(e));
+      throw e;
+    }
+    opts.onSaveError?.(null);
     loaded = written;
     setDirty(view.state.doc.toString() !== written);
     void refreshDiff();

@@ -125,6 +125,20 @@ pub fn read_file(path: String) -> Result<FileContent, String> {
             truncated,
             binary: false,
         }),
+        // Truncating at READ_CAP can split a multibyte char, so an otherwise-valid UTF-8 file
+        // fails strict decode on its final incomplete codepoint. `error_len() == None` means
+        // exactly that (unexpected end of input) — trim the partial tail and keep it as text.
+        // A mid-file invalid byte (`error_len() == Some`) is a real binary and falls through.
+        Err(e) if truncated && e.utf8_error().error_len().is_none() => {
+            let valid = e.utf8_error().valid_up_to();
+            let mut b = e.into_bytes();
+            b.truncate(valid);
+            Ok(FileContent {
+                content: String::from_utf8(b).unwrap_or_default(),
+                truncated,
+                binary: false,
+            })
+        }
         Err(e) => Ok(FileContent {
             content: String::from_utf8_lossy(e.as_bytes()).into_owned(),
             truncated,
@@ -142,21 +156,32 @@ pub fn read_file(path: String) -> Result<FileContent, String> {
 /// per file by a single-user editor; switch to a randomized suffix (tempfile crate) if
 /// concurrent writers ever appear.
 pub(crate) fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), String> {
-    let name = path
+    // Write THROUGH a symlink, not over it. `rename` replaces the directory entry at its
+    // destination, so renaming onto a symlink would turn `~/.zshrc` into a plain file and
+    // orphan the real dotfile. canonicalize resolves the link (and any symlinked parent);
+    // it fails for a not-yet-existing file, where the literal path is what we want.
+    let dest = fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    let name = dest
         .file_name()
-        .ok_or_else(|| format!("not a file path: {}", path.display()))?;
-    let dir = match path.parent() {
+        .ok_or_else(|| format!("not a file path: {}", dest.display()))?;
+    let dir = match dest.parent() {
         Some(p) if !p.as_os_str().is_empty() => p,
         _ => Path::new("."),
     };
     let tmp = dir.join(format!(".{}.nib-tmp", name.to_string_lossy()));
     let result = (|| {
         let mut f = fs::File::create(&tmp)?;
+        // Preserve the existing file's mode. rename swaps in a fresh inode created at the
+        // umask default (~0644), so without this a 0600 secret (~/.netrc, an .env) would be
+        // silently widened to world-readable, and an executable script would lose its +x.
+        if let Ok(meta) = fs::metadata(&dest) {
+            let _ = f.set_permissions(meta.permissions());
+        }
         f.write_all(bytes)?;
         // fsync before rename: otherwise the rename can hit disk before the data,
         // and a power loss leaves an empty file where the old content was.
         f.sync_all()?;
-        fs::rename(&tmp, path)
+        fs::rename(&tmp, &dest)
     })();
     result.map_err(|e| {
         // Best-effort cleanup; harmless no-op when File::create itself failed.
@@ -283,6 +308,56 @@ mod tests {
         let dir = scratch_dir("noparents");
         let path = dir.join("no/such/dir/file.txt");
         assert!(write_file(path.to_string_lossy().into_owned(), "x".to_string()).is_err());
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn save_preserves_file_mode() {
+        // Regression: rename swaps in a fresh inode, so an atomic save used to reset a 0600
+        // secret to the 0644 umask default — silently making it world-readable.
+        use std::os::unix::fs::PermissionsExt;
+        let dir = scratch_dir("mode");
+        let path = dir.join("secret");
+        fs::write(&path, "token").unwrap();
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
+        write_file(path.to_string_lossy().into_owned(), "new-token".to_string()).unwrap();
+        let mode = fs::metadata(&path).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o600, "mode widened on save");
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn save_writes_through_a_symlink() {
+        // Regression: renaming onto a symlink replaced the link with a plain file and orphaned
+        // the real target (the ~/.zshrc -> dotfiles-repo pattern). The edit must land in the
+        // real file and the link must survive.
+        use std::os::unix::fs::symlink;
+        let dir = scratch_dir("symlink");
+        let real = dir.join("real.txt");
+        let link = dir.join("link.txt");
+        fs::write(&real, "original").unwrap();
+        symlink(&real, &link).unwrap();
+        write_file(link.to_string_lossy().into_owned(), "edited".to_string()).unwrap();
+        assert_eq!(fs::read_to_string(&real).unwrap(), "edited", "edit didn't reach real file");
+        assert!(fs::symlink_metadata(&link).unwrap().file_type().is_symlink(), "link destroyed");
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn oversized_utf8_split_midcodepoint_stays_text() {
+        // A >READ_CAP UTF-8 file whose truncation boundary lands inside a multibyte char must
+        // still open as (truncated, read-only) TEXT, not as an unviewable "binary" blob.
+        let dir = scratch_dir("bigutf8");
+        let path = dir.join("big.txt");
+        // Fill past the cap, then place a 3-byte char straddling the READ_CAP boundary.
+        let mut data = vec![b'a'; READ_CAP - 1];
+        data.extend_from_slice("✓".as_bytes()); // 3 bytes: one lands before the cap, two after
+        data.extend_from_slice(&[b'b'; 100]);
+        fs::write(&path, &data).unwrap();
+        let got = read_file(path.to_string_lossy().into_owned()).unwrap();
+        assert!(got.truncated);
+        assert!(!got.binary, "valid UTF-8 shown as binary because of a split codepoint");
+        assert!(got.content.starts_with("aaa"));
         fs::remove_dir_all(&dir).unwrap();
     }
 }

@@ -56,6 +56,33 @@ jobs:
           fi
           echo "release=true" >> "$GITHUB_OUTPUT"
 
+      # Gate the release on the same checks CI runs. ci.yml runs independently and does NOT
+      # block this workflow, so without these a version-bump merge whose tests/types/clippy
+      # fail would still publish a DMG (vite build ignores TS type errors). Only runs when a
+      # release is actually happening, so non-bump merges stay cheap.
+      - if: steps.check.outputs.release == 'true'
+        uses: pnpm/action-setup@v4
+      - if: steps.check.outputs.release == 'true'
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - if: steps.check.outputs.release == 'true'
+        uses: dtolnay/rust-toolchain@stable
+      - if: steps.check.outputs.release == 'true'
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: "src-tauri -> target"
+      - if: steps.check.outputs.release == 'true'
+        name: Verify (types, tests, clippy) before building the release
+        run: |
+          set -euo pipefail
+          pnpm install --frozen-lockfile
+          pnpm exec tsc --noEmit
+          pnpm test
+          cargo test --manifest-path src-tauri/Cargo.toml
+          cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
+
   release:
     needs: gate
     if: needs.gate.outputs.release == 'true'
