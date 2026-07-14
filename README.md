@@ -9,10 +9,14 @@ optimized for the **long term**, not the minimal path.
 
 ## Features
 
-**Terminal** — a real PTY behind every pane, rendered by xterm.js on the GPU. Output is
-coalesced and flow-controlled, so `cat`ting a huge file stays smooth instead of eating
-memory. The WebGL renderer can be turned off (Settings → Terminal) if a GPU/driver
-combination misbehaves; the DOM renderer is slower but works everywhere.
+Full details in the **[handbook](docs/HANDBOOK.md)**.
+
+**Terminal** — a real PTY behind every pane running an interactive login shell, rendered by
+xterm.js on the GPU. Output is coalesced and flow-controlled, so `cat`ting a huge file stays
+smooth instead of eating memory. URLs are clickable, and so are **file paths in output** —
+click `src/App.tsx` in a stack trace and it opens in the editor. Proper Unicode widths,
+copy/paste, and find-in-scrollback. The WebGL renderer can be turned off (Settings → Terminal)
+if a GPU/driver combination misbehaves; the DOM renderer is slower but works everywhere.
 
 **Tabs and splits** — `Cmd+T` for a tab, `Cmd+D` / `Cmd+Shift+D` to split right or down,
 `Cmd+[` / `Cmd+]` to move between panes, draggable dividers. The full split tree and each
@@ -32,15 +36,24 @@ you.
 
 **File explorer** (`Cmd+E`) — tree rooted at the active pane's cwd, with git status badges.
 
-**Editor** — open a file from the explorer or by clicking a path in terminal output.
-CodeMirror with syntax highlighting, save, external-change detection, and a git change
-gutter marking added/modified/deleted lines against `HEAD`. Markdown files get a **Preview**
-toggle (dependency-free renderer, escapes-first so a hostile `.md` can't inject anything).
+**Editor** — open a file from the explorer or by clicking a path in terminal output; it opens
+as a pane beside your terminal, not a modal. CodeMirror with syntax highlighting, `Cmd+S` to
+save, a dirty guard, external-change detection (reloads silently when clean, warns when you'd
+overwrite), read-only for binary/oversized files, and a **git change gutter** marking
+added/modified/deleted lines against `HEAD`.
 
-**Git** — branch, ahead/behind, and the changed-file list, live in the status bar and sidebar.
+**Markdown preview** — a Preview toggle on `.md` files, rendering the live buffer. No
+dependencies; escapes-first, so a hostile `.md` can't inject anything into the app.
 
-**Command palette** (`Cmd+K`), **search** (`Cmd+F`), **settings** (`Cmd+,`) for theme, font,
-shell override and named shell profiles. Keybindings are remappable in `settings.json`.
+**PDF viewer** — open a `.pdf` and it renders in a pane via the webview's native engine.
+
+**Git** — branch, ahead/behind and the changed-file list in the status bar, per-file badges in
+the explorer, and the editor gutter. Refreshes when files change from inside a pane too.
+
+**Command palette** (`Cmd+K`), **find** (`Cmd+F`), and **settings** (`Cmd+,`) — theme (5
+built in), font, shell override, and named shell profiles. Everything is also editable in
+`settings.json`, which nib watches and **hot-reloads** — no restart. Keybindings are
+remappable there too.
 
 ### Shortcuts
 
@@ -88,6 +101,7 @@ Merges that don't bump the version are skipped cheaply — the gate job notices 
 version is already tagged and never starts the macOS runner.
 
 ## Docs
+- [docs/HANDBOOK.md](docs/HANDBOOK.md) — the user guide: every feature, settings.json reference, troubleshooting.
 - [CHANGELOG.md](CHANGELOG.md) — release history.
 - [CONTEXT.md](CONTEXT.md) — glossary / ubiquitous language.
 - [docs/PLAN.md](docs/PLAN.md) — implementation plan, architecture, build order.
@@ -96,7 +110,7 @@ version is already tagged and never starts the macOS runner.
   - [0002](docs/adr/0002-pty-transport-channels-bytes.md) — PTY transport: Channels + raw bytes.
   - [0003](docs/adr/0003-output-coalescing.md) — coalesce output under floods.
   - [0004](docs/adr/0004-session-lifecycle-registry.md) — session lifecycle + decoupled registry.
-  - [0005](docs/adr/0005-config-state-split.md) — split config (TOML) / state (JSON).
+  - [0005](docs/adr/0005-config-state-split.md) — split config / state (`settings.json` + `state.json`).
 
 ## Status
 Shipping and in daily use. [v0.1.1](https://github.com/biplav00/nib/releases/latest) is the
