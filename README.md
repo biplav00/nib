@@ -7,6 +7,53 @@ by xterm.js (WebGL) and a real PTY behind every tab.
 Not a fork of anything — a lean codebase owned end-to-end. Every design decision is
 optimized for the **long term**, not the minimal path.
 
+## Features
+
+**Terminal** — a real PTY behind every pane, rendered by xterm.js on the GPU. Output is
+coalesced and flow-controlled, so `cat`ting a huge file stays smooth instead of eating
+memory. The WebGL renderer can be turned off (Settings → Terminal) if a GPU/driver
+combination misbehaves; the DOM renderer is slower but works everywhere.
+
+**Tabs and splits** — `Cmd+T` for a tab, `Cmd+D` / `Cmd+Shift+D` to split right or down,
+`Cmd+[` / `Cmd+]` to move between panes, draggable dividers. The full split tree and each
+pane's working directory are restored on launch.
+
+**Broadcast** (`Cmd+Shift+B`) — mirror your keystrokes into every pane of the current tab.
+Type a command once and all the splits run it: the same command against three checkouts,
+`cd` four panes at once, Ctrl-C a row of stuck processes. The status bar shows
+`((•)) broadcast` while it's on — it's a foot-gun if you forget, since one `rm -rf` becomes
+one per pane.
+
+**Agents panel** (`Cmd+B`) — nib watches each pane's foreground process, recognises agent
+CLIs (`claude`, `codex`, `aider`, `gemini`, …) and reports each as **working**, **idle**,
+**blocked** (sitting on a confirmation prompt) or **done**, with a "needs you" count. The
+point is to park long-running agents in panes and see at a glance which one is waiting on
+you.
+
+**File explorer** (`Cmd+E`) — tree rooted at the active pane's cwd, with git status badges.
+
+**Editor** — open a file from the explorer or by clicking a path in terminal output.
+CodeMirror with syntax highlighting, save, external-change detection, and a git change
+gutter marking added/modified/deleted lines against `HEAD`. Markdown files get a **Preview**
+toggle (dependency-free renderer, escapes-first so a hostile `.md` can't inject anything).
+
+**Git** — branch, ahead/behind, and the changed-file list, live in the status bar and sidebar.
+
+**Command palette** (`Cmd+K`), **search** (`Cmd+F`), **settings** (`Cmd+,`) for theme, font,
+shell override and named shell profiles. Keybindings are remappable in `settings.json`.
+
+### Shortcuts
+
+| | | | |
+|---|---|---|---|
+| `Cmd+T` | New tab | `Cmd+D` | Split right |
+| `Cmd+Shift+W` | Close tab | `Cmd+Shift+D` | Split down |
+| `Cmd+Alt+←/→` | Prev / next tab | `Cmd+W` | Close pane |
+| `Cmd+K` | Command palette | `Cmd+[` / `Cmd+]` | Prev / next pane |
+| `Cmd+F` | Find | `Cmd+Shift+B` | Broadcast to panes |
+| `Cmd+E` | File explorer | `Cmd+B` | Agents panel |
+| `Cmd+S` | Save file | `Cmd+,` | Settings |
+
 ## Install
 Grab `nib_<version>_universal.dmg` from the [latest release](https://github.com/biplav00/nib/releases/latest),
 open it, drag **nib** to Applications.
@@ -37,8 +84,8 @@ push a tag by hand.
 The `Release` workflow then tags `v0.2.0`, builds the universal DMG, and publishes the
 GitHub release with those notes attached.
 
-Merges that don't bump the version are skipped cheaply — the gate job notices `v0.1.0` is
-already tagged and never starts the macOS runner.
+Merges that don't bump the version are skipped cheaply — the gate job notices the current
+version is already tagged and never starts the macOS runner.
 
 ## Docs
 - [CHANGELOG.md](CHANGELOG.md) — release history.
@@ -52,9 +99,15 @@ already tagged and never starts the macOS runner.
   - [0005](docs/adr/0005-config-state-split.md) — split config (TOML) / state (JSON).
 
 ## Status
-Scaffolded and shipping. [v0.1.0](https://github.com/biplav00/nib/releases/tag/v0.1.0) is
-the first tagged release: PTY-backed terminal, tabs and splits, file tree, command palette,
-editor and git status. See [docs/PLAN.md](docs/PLAN.md) for what's next.
+Shipping and in daily use. [v0.1.1](https://github.com/biplav00/nib/releases/latest) is the
+current release. Everything in the original plan is built; see
+[docs/PLAN.md](docs/PLAN.md).
+
+Known limits, deliberately: the app isn't code-signed (see Install), the Markdown preview
+covers the common 90% but not tables or nested lists, and agent detection reads each tool's
+own output — the working/blocked patterns are validated against Claude Code, so other agent
+CLIs fall back to a quiet-time heuristic until their prompts are added to the tables in
+`src-tauri/src/agents.rs`.
 
 ## Stack
 Tauri 2 · Rust · `portable-pty` · SolidJS · TypeScript · Vite · xterm.js (WebGL) ·
