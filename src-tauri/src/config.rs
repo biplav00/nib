@@ -5,7 +5,7 @@
 //! rather than failing.
 
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::thread;
 use std::time::Duration;
 
@@ -75,24 +75,45 @@ fn settings_file(app: &AppHandle) -> Option<PathBuf> {
         .map(|d| d.join("settings.json"))
 }
 
-/// Write the config as pretty JSON, creating the dir. Best-effort.
-fn write_settings(path: &PathBuf, cfg: &Config) {
+/// Write the config as pretty JSON, creating the dir. Best-effort. Atomic (temp+rename,
+/// see `fs::write_atomic`): settings.json holds hand-authored keybindings/profiles, and a
+/// torn write on crash would silently destroy them.
+fn write_settings(path: &Path, cfg: &Config) {
     if let Some(dir) = path.parent() {
         let _ = fs::create_dir_all(dir);
     }
     if let Ok(text) = serde_json::to_string_pretty(cfg) {
-        let _ = fs::write(path, text);
+        let _ = crate::fs::write_atomic(path, text.as_bytes());
     }
 }
 
-/// Read the config, writing (and returning) defaults if the file is missing.
-fn read_settings(path: &PathBuf) -> Config {
+/// Parse settings.json, distinguishing the cases the callers must treat differently:
+/// `Ok(Some)` = parsed, `Ok(None)` = file missing/unreadable, `Err` = present but invalid
+/// JSON (a hand-edit typo — the case that must NOT silently become defaults).
+fn parse_settings(path: &Path) -> Result<Option<Config>, ()> {
     match fs::read_to_string(path) {
-        Ok(text) => serde_json::from_str(&text).unwrap_or_default(),
-        Err(_) => {
+        Ok(text) => serde_json::from_str(&text).map(Some).map_err(|_| ()),
+        Err(_) => Ok(None),
+    }
+}
+
+/// Read the config for app boot: missing file → write and return defaults; corrupt file →
+/// back the user's authored bytes up to `settings.json.bak`, leave the original in place
+/// for fixing, and run on defaults. The .bak matters because the destructive path is the
+/// user later hitting Save in the Settings dialog, which overwrites the file with whatever
+/// the app is running — without a backup that would be the last copy of their
+/// keybindings/profiles.
+fn read_settings(path: &Path) -> Config {
+    match parse_settings(path) {
+        Ok(Some(cfg)) => cfg,
+        Ok(None) => {
             let cfg = Config::default();
             write_settings(path, &cfg);
             cfg
+        }
+        Err(()) => {
+            let _ = fs::copy(path, path.with_extension("json.bak"));
+            Config::default()
         }
     }
 }
@@ -112,8 +133,7 @@ pub fn save_config(app: AppHandle, config: Config) -> Result<(), String> {
         fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     }
     let text = serde_json::to_string_pretty(&config).map_err(|e| e.to_string())?;
-    fs::write(&path, text).map_err(|e| e.to_string())?;
-    Ok(())
+    crate::fs::write_atomic(&path, text.as_bytes())
 }
 
 /// Ensure `settings.json` exists (writing defaults if not) and return its absolute path,
@@ -145,7 +165,15 @@ pub fn spawn_config_watch(app: AppHandle) {
             if cur != last {
                 last = cur;
                 if cur.is_some() {
-                    let _ = app.emit("config-changed", read_settings(&path));
+                    // Emit only on a successful parse. A hand-edit typo used to emit
+                    // Config::default() here, silently resetting the running app's
+                    // keybindings/profiles — and a subsequent Settings-dialog Save then
+                    // wrote those defaults over the user's file. Skipping the emit keeps
+                    // the last-good config live; the user fixes the typo and the next
+                    // mtime tick applies it.
+                    if let Ok(Some(cfg)) = parse_settings(&path) {
+                        let _ = app.emit("config-changed", cfg);
+                    }
                 }
             }
         }
@@ -190,6 +218,47 @@ mod tests {
         .unwrap();
         assert!(cfg.keybindings.is_empty());
         assert!(cfg.profiles.is_empty());
+    }
+
+    #[test]
+    fn corrupt_settings_boot_backs_up_and_defaults_without_clobbering() {
+        // A hand-edit typo must not cost the user their authored config: boot falls back to
+        // defaults, but the original bytes are preserved twice over — untouched in place AND
+        // copied to settings.json.bak (which survives a later Settings-dialog Save).
+        let dir = std::env::temp_dir().join(format!("nib-cfg-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("settings.json");
+        let authored = r#"{ "font_size": 15, TYPO"#;
+        std::fs::write(&path, authored).unwrap();
+
+        let cfg = read_settings(&path);
+        assert_eq!(cfg, Config::default());
+        // Original left in place for the user to fix…
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), authored);
+        // …and backed up so a subsequent Save can't destroy the last copy.
+        let bak = path.with_extension("json.bak");
+        assert_eq!(std::fs::read_to_string(&bak).unwrap(), authored);
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn parse_settings_triage_drives_the_watcher_skip() {
+        // The watcher emits config-changed only on Ok(Some(_)); Err (typo mid-edit) must be
+        // distinguishable from Ok(None) (missing), or a typo silently resets the live app.
+        let dir = std::env::temp_dir().join(format!("nib-cfg-triage-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("settings.json");
+
+        assert_eq!(parse_settings(&path), Ok(None), "missing file");
+        std::fs::write(&path, "{ not json").unwrap();
+        assert_eq!(parse_settings(&path), Err(()), "corrupt file");
+        std::fs::write(&path, r#"{"font_size": 20}"#).unwrap();
+        assert!(matches!(parse_settings(&path), Ok(Some(c)) if c.font_size == 20));
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

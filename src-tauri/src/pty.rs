@@ -159,6 +159,17 @@ fn home_dir() -> Option<String> {
     std::env::var("HOME").or_else(|_| std::env::var("USERPROFILE")).ok()
 }
 
+/// Take the next output batch from `pending`, clamped to SIZE_CAP, leaving the remainder
+/// in order. Taking the whole buffer was fine when the flusher never parked, but under
+/// backpressure the reader fills `pending` to PENDING_CAP while the flusher waits — so an
+/// unclamped take would ship ~1MB chunks. xterm parses a chunk synchronously before
+/// yielding, so that pins the main thread for the whole parse: a latency regression
+/// invisible to a memory measurement.
+fn take_batch(pending: &mut Vec<u8>) -> Vec<u8> {
+    let take = pending.len().min(SIZE_CAP);
+    pending.drain(..take).collect()
+}
+
 #[tauri::command]
 pub fn create_session(
     registry: State<Registry>,
@@ -313,13 +324,7 @@ pub fn create_session(
                     break;
                 }
             }
-            // Clamp to SIZE_CAP. Taking the whole buffer was fine when the flusher never
-            // parked, but under backpressure the reader fills `pending` to PENDING_CAP while
-            // the flusher waits — so an unclamped take would ship ~1MB chunks. xterm parses a
-            // chunk synchronously before yielding, so that pins the main thread for the whole
-            // parse: a latency regression invisible to a memory measurement.
-            let take = guard.len().min(SIZE_CAP);
-            let batch: Vec<u8> = guard.drain(..take).collect();
+            let batch = take_batch(&mut guard);
             drop(guard);
             // The reader may be parked waiting for room — draining freed some.
             cv.notify_one();
@@ -499,6 +504,50 @@ mod tests {
     #[test]
     fn shell_defaults_to_powershell_when_absent() {
         assert_eq!(shell_from_env(None).0, "powershell.exe");
+    }
+
+    // Catches the shipped latency regression where the flusher took the *whole* pending
+    // buffer: under backpressure `pending` fills to PENDING_CAP (~1MB) while the flusher is
+    // parked, and an unclamped take ships ~1MB chunks that xterm.js parses synchronously,
+    // pinning the UI thread. The clamp must cap a batch at SIZE_CAP and leave the rest —
+    // byte-for-byte in order, so nothing is dropped or reordered across the split.
+    #[test]
+    fn take_batch_clamps_to_size_cap_and_preserves_remainder_order() {
+        // Cycling pattern so a wrong split point or reordering changes actual byte values,
+        // not just lengths.
+        let total = SIZE_CAP + 100;
+        let mut pending: Vec<u8> = (0..total).map(|i| (i % 251) as u8).collect();
+
+        let batch = take_batch(&mut pending);
+
+        assert_eq!(batch.len(), SIZE_CAP, "batch must be clamped to SIZE_CAP");
+        assert_eq!(pending.len(), 100, "remainder must stay buffered");
+        // The batch is the original prefix...
+        assert!(batch.iter().enumerate().all(|(i, &b)| b == (i % 251) as u8));
+        // ...and the remainder is exactly the suffix, in order.
+        assert!(pending
+            .iter()
+            .enumerate()
+            .all(|(i, &b)| b == ((SIZE_CAP + i) % 251) as u8));
+    }
+
+    // A batch below the cap goes out whole — coalescing must not hold bytes back once the
+    // flusher decides to flush.
+    #[test]
+    fn take_batch_takes_small_buffer_whole() {
+        let mut pending: Vec<u8> = (0..100u8).collect();
+        let batch = take_batch(&mut pending);
+        assert_eq!(batch, (0..100u8).collect::<Vec<u8>>());
+        assert!(pending.is_empty());
+    }
+
+    // The flusher's loop guarantees non-empty, but the function must not panic on the
+    // degenerate case (e.g. `drain(..take)` with a bad range would).
+    #[test]
+    fn take_batch_on_empty_buffer_yields_empty() {
+        let mut pending: Vec<u8> = Vec::new();
+        assert!(take_batch(&mut pending).is_empty());
+        assert!(pending.is_empty());
     }
 
     // Exercises the FFI/procfs cwd lookup against this process's own pid — proves the syscall

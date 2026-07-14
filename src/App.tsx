@@ -10,6 +10,7 @@ import {
 import { createStore, unwrap } from "solid-js/store";
 import { convertFileSrc, invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
+import { getCurrentWindow } from "@tauri-apps/api/window";
 import { readText, writeText } from "@tauri-apps/plugin-clipboard-manager";
 import { openPath } from "@tauri-apps/plugin-opener";
 import { homeDir } from "@tauri-apps/api/path";
@@ -353,6 +354,21 @@ function App() {
     });
   const tabHasDirty = (tab: Tab): boolean =>
     leafIds(tab.root).some((id) => dirtyLeaves().has(id));
+
+  // App-quit guard: Cmd+Q (routed through the Rust menu's "quit-requested" event) and the
+  // red traffic light (onCloseRequested) both land here. Any unsaved editor in ANY tab goes
+  // through the same Save/Discard/Cancel modal as pane/tab close; proceeding destroys the
+  // window directly — destroy() skips re-firing close-requested, so no loop.
+  // ponytail: Dock-icon Quit / logout exit via ExitRequested and are NOT guarded — covering
+  // them needs async confirm plumbing through RunEvent; Cmd+Q + red light are the
+  // muscle-memory paths.
+  const requestAppClose = () => {
+    const dirty = state.tabs
+      .flatMap((t) => leafIds(t.root))
+      .filter((id) => dirtyLeaves().has(id));
+    const name = dirty.length === 1 ? dirtyName(dirty[0]) : `${dirty.length} files`;
+    confirmDirty(name, dirty, () => void getCurrentWindow().destroy());
+  };
 
   // --- File explorer ---
   const [explorerOpen, setExplorerOpen] = createSignal(false);
@@ -707,8 +723,9 @@ function App() {
   const CM_NATIVE = new Set(["terminal.copy", "terminal.paste", "view.search"]);
   const handleGlobalKey = (e: KeyboardEvent) => {
     const t = e.target as HTMLElement | null;
-    // Real text fields (settings, search, command palette) own their own keys.
-    if (t?.closest(".modal-backdrop, .searchbar, .cmd-palette")) return;
+    // Real text fields (settings, search, command palette, tab rename) own their own keys —
+    // otherwise Cmd+V pastes into the shell and Cmd+W closes the pane mid-rename.
+    if (t?.closest(".modal-backdrop, .searchbar, .cmd-palette, .tab-rename")) return;
     const id = resolveBinding(keymap(), e);
     if (!id) return;
     if (CM_NATIVE.has(id) && t?.closest(".cm-editor")) return;
@@ -804,6 +821,19 @@ function App() {
 
     const unlisten = await listen<AgentInfo[]>("agents-changed", (e) => setAgents(e.payload));
     onCleanup(unlisten);
+
+    // Red light / window close: always take over (preventDefault), then requestAppClose
+    // destroys immediately when nothing is dirty, or shows the confirm modal first.
+    const unlistenClose = await getCurrentWindow().onCloseRequested((e) => {
+      e.preventDefault();
+      requestAppClose();
+    });
+    onCleanup(unlistenClose);
+
+    // Cmd+Q: the Rust menu emits this instead of quitting (see lib.rs) so it gets the
+    // same dirty-check as the red light.
+    const unlistenQuit = await listen("quit-requested", requestAppClose);
+    onCleanup(unlistenQuit);
 
     // Hot-reload when settings.json changes on disk (external edit or our own save).
     const unlistenCfg = await listen<Config>("config-changed", (e) => applyLive(e.payload));
@@ -994,6 +1024,15 @@ function App() {
       if (token.cancelled) return void ed.dispose(); // pane closed mid-mount — don't register
       editors.set(leafId, ed);
 
+      // A swapEditorFile that landed while openEditor awaited already updated leafKind and
+      // the header name (editorSetName registers before the await), but had no editor to
+      // retarget — the buffer would sit on the old file under the new file's name, forever.
+      // Re-read the kind and catch up; no awaits separate this from editors.set above, so
+      // no further swap can interleave.
+      const curKind = leafKind.get(leafId);
+      const curPath = curKind?.type === "editor" ? curKind.path : kind.path;
+      if (curPath !== kind.path) void ed.setFile(curPath);
+
       // Markdown: a preview toggle in the header. Swaps the CM body for rendered HTML
       // (current buffer, so unsaved edits show) — click again to go back to editing. The
       // button + preview div always exist but hide for non-markdown files, so a pane reused
@@ -1019,7 +1058,7 @@ function App() {
         btn.style.display = isMd(p) ? "" : "none";
         setPreview(false); // always land in edit mode on (re)load
       };
-      applyMd(kind.path);
+      applyMd(curPath); // current path, not the pre-await capture (see the swap catch-up above)
       editorRefreshMd.set(leafId, applyMd);
       mountTokens.delete(leafId);
     } else {

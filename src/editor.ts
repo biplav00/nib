@@ -216,8 +216,12 @@ export async function openEditor(parent: HTMLElement, opts: EditorOptions): Prom
     if (!editableNow) return; // no-op for read-only (binary/truncated) files
     const written = view.state.doc.toString();
     await invoke("write_file", { path: curPath, content: written });
+    // Bookkeeping must only run on success (a rejected write skips it, so dirty stays
+    // true and `loaded` keeps pointing at what's really on disk), and dirty must be
+    // derived from the live doc, not forced false — a keystroke landing while
+    // write_file was in flight used to be marked clean and silently lost on close.
     loaded = written;
-    setDirty(false);
+    setDirty(view.state.doc.toString() !== written);
     void refreshDiff();
   };
   let editableNow = !readonly(first);
@@ -240,7 +244,15 @@ export async function openEditor(parent: HTMLElement, opts: EditorOptions): Prom
         }
       }),
       Prec.highest(
-        keymap.of([{ key: "Mod-s", preventDefault: true, run: () => (void save(), true) }]),
+        keymap.of([
+          {
+            key: "Mod-s",
+            preventDefault: true,
+            // ponytail: console-only failure report until App.tsx grows real error UI;
+            // the important part is the rejection is observed, not dropped on the floor.
+            run: () => (save().catch((e) => console.error(`save failed: ${curPath}`, e)), true),
+          },
+        ]),
       ),
       EditorView.domEventHandlers({
         focusin: () => {
