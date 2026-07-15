@@ -7,7 +7,6 @@ import { Terminal, type ITheme } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
 import { WebglAddon } from "@xterm/addon-webgl";
 import { WebLinksAddon } from "@xterm/addon-web-links";
-import { Unicode11Addon } from "@xterm/addon-unicode11";
 import { SearchAddon } from "@xterm/addon-search";
 import "@xterm/xterm/css/xterm.css";
 
@@ -133,9 +132,10 @@ export async function openTerminal(
   // Clickable links open in the system browser via Tauri's opener (not window.open,
   // which a webview blocks).
   term.loadAddon(new WebLinksAddon((_e, uri) => void openUrl(uri)));
-  const unicode11 = new Unicode11Addon();
-  term.loadAddon(unicode11);
-  term.unicode.activeVersion = "11";
+  // ponytail: stay on xterm's default Unicode width tables. Unicode 11 widths
+  // desync from the OS wcwidth that the shell/prompt/CLIs use, drifting glyphs
+  // on ambiguous-width chars (›, •, box-drawing). Re-add if emoji/CJK alignment
+  // matters more than agreeing with the programs being run.
 
   term.open(container);
   if (opts.webgl) {

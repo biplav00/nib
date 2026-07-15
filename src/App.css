@@ -837,33 +837,26 @@ body,
   font-variant-numeric: tabular-nums;
 }
 .arow .l2 {
-  display: block;
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
   font-family: var(--mono);
   font-size: var(--fs-micro);
   color: var(--fg-dim);
   margin-top: 6px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
-.arow .l3 {
-  display: flex;
-  gap: 8px;
-  align-items: baseline;
-  margin-top: 5px;
-  font-family: var(--mono);
-  font-size: var(--fs-micro);
-  color: var(--faint);
-}
-.arow .l3 .txt {
+.arow .l2 .dir {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.arow .l3 .age {
+.arow .l2 .age {
   margin-left: auto;
   flex: none;
+  font-family: var(--mono);
+  font-size: var(--fs-micro);
+  color: var(--faint);
   font-variant-numeric: tabular-nums;
 }
 

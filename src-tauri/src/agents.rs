@@ -58,6 +58,11 @@ const WORKING_WINDOW: Duration = Duration::from_secs(4);
 /// How long a `done` row lingers in the panel after the agent exits before it's dropped.
 /// A handful of poll cycles — long enough to notice, short enough to not clutter.
 const DONE_LINGER: Duration = Duration::from_secs(5);
+/// Consecutive idle polls required before a Working agent is allowed to flip to Idle. A one-poll
+/// gap in the agent's working signal — a spinner frame that lands outside the tail window, a
+/// title rewritten between frames — would otherwise flash the row to Idle and back. Holding one
+/// extra ~800ms poll smooths that. herdr does the same with a 3-confirmation / 700ms window.
+const IDLE_HOLD_POLLS: u8 = 1;
 
 #[derive(Serialize, Clone, Copy, PartialEq, Debug)]
 #[serde(rename_all = "lowercase")]
@@ -274,29 +279,81 @@ fn prompt_region(tail: &[u8]) -> String {
     lines.join("\n").to_lowercase()
 }
 
+/// The most recent window-title string the agent set via OSC (`ESC ] 0|1|2 ; <text> BEL/ST`).
+/// `strip_ansi` discards OSC, but agents like Claude Code advertise a running turn by animating
+/// a spinner in the *title* while the visible buffer shows nothing — so the title is a
+/// high-signal "working" input we'd otherwise throw away. Returns the last complete title in the
+/// tail (empty if none). A tail window can begin mid-sequence; a decapitated leading OSC simply
+/// isn't matched, and the next complete one wins.
+fn osc_title(tail: &[u8]) -> String {
+    let mut title = String::new();
+    let mut i = 0;
+    while i + 1 < tail.len() {
+        if tail[i] == 0x1b && tail[i + 1] == b']' {
+            let ps_start = i + 2;
+            let mut j = ps_start;
+            while j < tail.len() && tail[j].is_ascii_digit() {
+                j += 1;
+            }
+            // Title-setting OSC codes are 0 (icon+title), 1 (icon), 2 (title).
+            if matches!(&tail[ps_start..j], b"0" | b"1" | b"2") && tail.get(j) == Some(&b';') {
+                let text_start = j + 1;
+                let mut k = text_start;
+                while k < tail.len() && tail[k] != 0x07 {
+                    if tail[k] == 0x1b && tail.get(k + 1) == Some(&b'\\') {
+                        break; // ST terminator
+                    }
+                    k += 1;
+                }
+                title = String::from_utf8_lossy(&tail[text_start..k]).into_owned();
+                i = k;
+                continue;
+            }
+        }
+        i += 1;
+    }
+    title
+}
+
 /// Derive an agent's status from its quiet time and the prompt region (see `prompt_region`).
 ///
 /// Precedence, strongest evidence first:
 ///   1. Blocked — a confirmation prompt is on screen. Beats everything, including recent
 ///      output: the prompt itself *is* recent output, but the agent is waiting on you.
-///   2. Working — the agent says so ("esc to interrupt", a spinner). Beats quiet time, which
-///      is the whole point: a silent agent thinking for 30s is working, not idle.
+///   2. Working — the agent says so ("esc to interrupt", a spinner in the footer OR the window
+///      title). Beats quiet time, which is the whole point: a silent agent thinking for 30s is
+///      working, not idle.
 ///   3. Working — it printed something lately.
 ///   4. Idle — quiet, and claiming nothing. Its turn is done; your move.
-fn status_of(quiet: Duration, region: &str) -> Status {
+fn status_of(quiet: Duration, region: &str, title: &str) -> Status {
     if BLOCK_PATTERNS.iter().any(|p| region.contains(p)) {
         Status::Blocked
-    } else if says_working(region) || quiet < WORKING_WINDOW {
+    } else if says_working(region, title) || quiet < WORKING_WINDOW {
         Status::Working
     } else {
         Status::Idle
     }
 }
 
-/// Does the agent's own UI claim a turn is in flight?
-fn says_working(region: &str) -> bool {
-    WORK_PATTERNS.iter().any(|p| region.contains(p))
-        || region.chars().any(|c| SPINNER_FRAMES.contains(&c))
+/// Does the agent's own UI claim a turn is in flight — in the visible footer or the OSC title?
+fn says_working(region: &str, title: &str) -> bool {
+    let claims = |s: &str| {
+        WORK_PATTERNS.iter().any(|p| s.contains(p)) || s.chars().any(|c| SPINNER_FRAMES.contains(&c))
+    };
+    claims(region) || claims(&title.to_lowercase())
+}
+
+/// Hold a Working→Idle transition until the idle read persists (see IDLE_HOLD_POLLS). `pending`
+/// is the per-session count of consecutive held polls; returns the status to actually publish.
+/// Only a Working→Idle flip is damped — Blocked, or a return to Working, publishes at once and
+/// resets the counter.
+fn debounce_idle(prev: Option<Status>, raw: Status, pending: &mut u8) -> Status {
+    if raw == Status::Idle && prev == Some(Status::Working) && *pending < IDLE_HOLD_POLLS {
+        *pending += 1;
+        return Status::Working;
+    }
+    *pending = 0;
+    raw
 }
 
 /// Resolve pids → process command names via one `ps` call (cross-platform, no extra deps).
@@ -360,6 +417,8 @@ pub fn spawn_monitor(app: AppHandle) {
         let mut prev_live: HashMap<SessionId, AgentInfo> = HashMap::new();
         // Sessions whose agent just exited, kept briefly as `done` (value = row + drop deadline).
         let mut done: HashMap<SessionId, (AgentInfo, SystemTime)> = HashMap::new();
+        // Per-session count of consecutive idle polls held back from a Working row (IDLE_HOLD_POLLS).
+        let mut idle_pending: HashMap<SessionId, u8> = HashMap::new();
         loop {
             thread::sleep(POLL);
             let probes = app.state::<Registry>().probe();
@@ -370,29 +429,31 @@ pub fn spawn_monitor(app: AppHandle) {
                 .duration_since(UNIX_EPOCH)
                 .unwrap_or_default()
                 .as_millis() as u64;
-            let live: HashMap<SessionId, AgentInfo> = probes
-                .iter()
-                .filter_map(|p| {
-                    let name = agent_for(comms.get(&p.fg_pid)?)?;
-                    let status = status_of(p.quiet, &prompt_region(&p.tail));
-                    // Reuse the stored start time only while the status is unchanged.
-                    let since = match status_since.get(&p.id) {
-                        Some((prev, ms)) if *prev == status => *ms,
-                        _ => now_ms,
-                    };
-                    Some((
-                        p.id,
-                        AgentInfo {
-                            session_id: p.id,
-                            name: name.to_string(),
-                            status,
-                            cwd: p.cwd.clone(),
-                            last_line: last_output_line(&p.tail),
-                            status_since_ms: since,
-                        },
-                    ))
-                })
-                .collect();
+            let mut live: HashMap<SessionId, AgentInfo> = HashMap::new();
+            for p in &probes {
+                let Some(name) = comms.get(&p.fg_pid).and_then(|c| agent_for(c)) else {
+                    continue;
+                };
+                let raw = status_of(p.quiet, &prompt_region(&p.tail), &osc_title(&p.tail));
+                // Damp a Working→Idle flip so a one-poll signal gap doesn't flash the row.
+                let prev = status_since.get(&p.id).map(|(s, _)| *s);
+                let status = debounce_idle(prev, raw, idle_pending.entry(p.id).or_insert(0));
+                // Reuse the stored start time only while the status is unchanged.
+                let since = match status_since.get(&p.id) {
+                    Some((prev, ms)) if *prev == status => *ms,
+                    _ => now_ms,
+                };
+                live.insert(p.id, AgentInfo {
+                    session_id: p.id,
+                    name: name.to_string(),
+                    status,
+                    cwd: p.cwd.clone(),
+                    last_line: last_output_line(&p.tail),
+                    status_since_ms: since,
+                });
+            }
+            // Forget debounce counters for sessions that are no longer live agents.
+            idle_pending.retain(|id, _| live.contains_key(id));
             // Turn just-disappeared agents into lingering `done` rows and expire stale ones.
             reconcile_done(&prev_live, &live, &mut done, now, now_ms);
             // Rebuild the timer map to hold only live sessions, so exited sessions are
@@ -419,7 +480,7 @@ pub fn spawn_monitor(app: AppHandle) {
 #[cfg(test)]
 mod tests {
     use super::{
-        prompt_region,
+        debounce_idle, osc_title, prompt_region,
         agent_for, last_output_line, reconcile_done, status_of, strip_ansi, AgentInfo, Status,
         DONE_LINGER, MAX_COL, WORKING_WINDOW,
     };
@@ -500,19 +561,19 @@ mod tests {
 
     #[test]
     fn status_working_when_recent() {
-        assert_eq!(status_of(Duration::from_millis(100), "generating..."), Status::Working);
+        assert_eq!(status_of(Duration::from_millis(100), "generating...", ""), Status::Working);
     }
 
     #[test]
     fn status_idle_when_quiet_at_prompt() {
-        assert_eq!(status_of(WORKING_WINDOW + Duration::from_secs(1), "$ "), Status::Idle);
+        assert_eq!(status_of(WORKING_WINDOW + Duration::from_secs(1), "$ ", ""), Status::Idle);
     }
 
     #[test]
     fn status_blocked_beats_recent_output() {
         // A y/n prompt just printed (recent) is blocked, not working.
-        assert_eq!(status_of(Duration::from_millis(50), "continue? (y/n)"), Status::Blocked);
-        assert_eq!(status_of(Duration::from_secs(9), "overwrite?"), Status::Blocked);
+        assert_eq!(status_of(Duration::from_millis(50), "continue? (y/n)", ""), Status::Blocked);
+        assert_eq!(status_of(Duration::from_secs(9), "overwrite?", ""), Status::Blocked);
     }
 
     #[test]
@@ -559,18 +620,18 @@ mod tests {
         // agent that never wanted you. Its own footer says otherwise; believe the footer.
         let quiet = WORKING_WINDOW + Duration::from_secs(60);
         let region = prompt_region("✻ Cogitating… (47s · esc to interrupt)".as_bytes());
-        assert_eq!(status_of(quiet, &region), Status::Working);
+        assert_eq!(status_of(quiet, &region, ""), Status::Working);
 
         // A spinner frame is the same claim.
         let region = prompt_region("⠹ Running tests".as_bytes());
-        assert_eq!(status_of(quiet, &region), Status::Working);
+        assert_eq!(status_of(quiet, &region, ""), Status::Working);
     }
 
     #[test]
     fn quiet_agent_claiming_nothing_is_idle() {
         // The genuine "your move" case: turn finished, input prompt showing, no work claimed.
         let region = prompt_region("│ > Try \"fix the lint errors\"".as_bytes());
-        assert_eq!(status_of(WORKING_WINDOW + Duration::from_secs(1), &region), Status::Idle);
+        assert_eq!(status_of(WORKING_WINDOW + Duration::from_secs(1), &region, ""), Status::Idle);
     }
 
     #[test]
@@ -580,7 +641,7 @@ mod tests {
         let region = prompt_region(
             "│ Do you want to proceed? │\n│ ❯ 1. Yes │\n(esc to interrupt)".as_bytes(),
         );
-        assert_eq!(status_of(Duration::from_millis(10), &region), Status::Blocked);
+        assert_eq!(status_of(Duration::from_millis(10), &region, ""), Status::Blocked);
     }
 
     #[test]
@@ -603,7 +664,7 @@ mod tests {
                      All tests passed\nWriting summary\nDone with step 1\n";
         let region = prompt_region(tail);
         assert!(!region.contains("(y/n)"), "answered prompt still in region: {region:?}");
-        assert_eq!(status_of(Duration::from_millis(50), &region), Status::Working);
+        assert_eq!(status_of(Duration::from_millis(50), &region, ""), Status::Working);
     }
 
     #[test]
@@ -614,7 +675,7 @@ mod tests {
                     │  ❯ 1. Yes              │\n│    2. No               │\n╰────────────────────────╯\n"
             .as_bytes();
         let region = prompt_region(tail);
-        assert_eq!(status_of(Duration::from_millis(50), &region), Status::Blocked);
+        assert_eq!(status_of(Duration::from_millis(50), &region, ""), Status::Blocked);
     }
 
     #[test]
@@ -626,7 +687,7 @@ mod tests {
             tail.push_str(&format!("step {i} complete\n"));
         }
         let region = prompt_region(tail.as_bytes());
-        assert_eq!(status_of(Duration::from_millis(50), &region), Status::Working);
+        assert_eq!(status_of(Duration::from_millis(50), &region, ""), Status::Working);
     }
 
     #[test]
@@ -673,5 +734,58 @@ mod tests {
         // Agent comes back live in the same session → the done row is cleared.
         reconcile_done(&HashMap::new(), &live_map(&[1]), &mut done, now, 2000);
         assert!(done.is_empty());
+    }
+
+    #[test]
+    fn osc_title_extracts_last_complete_title() {
+        // OSC 2 (title) terminated by BEL.
+        assert_eq!(osc_title(b"\x1b]2;building nib\x07rest"), "building nib");
+        // OSC 0 (icon+title) terminated by ST (ESC \).
+        assert_eq!(osc_title(b"\x1b]0;packaging\x1b\\x"), "packaging");
+        // Last one wins when several are set.
+        assert_eq!(osc_title(b"\x1b]2;first\x07\x1b]2;second\x07"), "second");
+        // No title in the tail.
+        assert_eq!(osc_title(b"just output\n"), "");
+        // OSC 7 (cwd) is not a title code, so it's ignored.
+        assert_eq!(osc_title(b"\x1b]7;file:///tmp\x07"), "");
+    }
+
+    #[test]
+    fn spinner_in_osc_title_reads_working_when_buffer_is_silent() {
+        // Claude animates a braille spinner in the WINDOW TITLE while a turn runs; the visible
+        // buffer can show nothing at all. strip_ansi discards the title, so without reading it
+        // this long-quiet agent would be called Idle and page you mid-turn.
+        let tail = "\x1b]2;⠹ building\x07(quiet buffer)\n".as_bytes();
+        let quiet = WORKING_WINDOW + Duration::from_secs(30);
+        assert_eq!(
+            status_of(quiet, &prompt_region(tail), &osc_title(tail)),
+            Status::Working,
+        );
+        // Genuinely idle: quiet, plain prompt, no spinner anywhere → Idle.
+        let idle = b"\x1b]2;my-project\x07> \n";
+        assert_eq!(
+            status_of(quiet, &prompt_region(idle), &osc_title(idle)),
+            Status::Idle,
+        );
+    }
+
+    #[test]
+    fn working_to_idle_is_held_one_poll_then_released() {
+        let mut p = 0u8;
+        // First idle read after Working is held back as Working (a possible signal blip)...
+        assert_eq!(debounce_idle(Some(Status::Working), Status::Idle, &mut p), Status::Working);
+        // ...the next consecutive idle read is published as Idle.
+        assert_eq!(debounce_idle(Some(Status::Working), Status::Idle, &mut p), Status::Idle);
+
+        // A return to Working during the hold resets the counter (no lingering debt).
+        let mut p = 0u8;
+        debounce_idle(Some(Status::Working), Status::Idle, &mut p); // held, p = 1
+        assert_eq!(debounce_idle(Some(Status::Working), Status::Working, &mut p), Status::Working);
+        assert_eq!(p, 0);
+
+        // Already-idle stays idle (nothing to damp), and Blocked is never held.
+        let mut p = 0u8;
+        assert_eq!(debounce_idle(Some(Status::Idle), Status::Idle, &mut p), Status::Idle);
+        assert_eq!(debounce_idle(Some(Status::Working), Status::Blocked, &mut p), Status::Blocked);
     }
 }

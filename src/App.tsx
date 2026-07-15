@@ -1425,11 +1425,8 @@ function App() {
                             <span class="rf">#{ref()}</span>
                           </Show>
                         </span>
-                        <Show when={dir()}>
-                          <span class="l2">{dir()}</span>
-                        </Show>
-                        <span class="l3">
-                          <span class="txt">{a.last_line || "—"}</span>
+                        <span class="l2">
+                          <Show when={dir()}><span class="dir">{dir()}</span></Show>
                           <span class="age">{elapsed(a.status_since_ms)}</span>
                         </span>
                       </span>
