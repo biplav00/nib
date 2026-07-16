@@ -7,6 +7,38 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.3] - 2026-07-16
+
+**Terminal output stopped garbling itself.** TUI programs — test reporters especially — drew
+their text smeared across the pane with letters missing. Also: nib has an icon of its own, and
+agent statuses stop lying to you.
+
+### Fixed
+- **TUI output smeared and dropped letters.** nib measured character widths with Unicode 11
+  tables, while the shell, prompts, and CLIs it runs measure with the OS's `wcwidth` (older
+  tables). The two disagreed about ambiguous-width glyphs (`›`, `•`, box-drawing), so every
+  character after one drifted, and each in-place redraw overwrote the wrong cells — a
+  Playwright reporter rendered `HOME_LOAN` as `HOM_L N`. nib now uses the same width tables
+  the programs it runs assume. Emoji and CJK may shift a column as a result; that trade
+  favours the output you actually read.
+- **An agent whose spinner animates only in the window title read as "idle".** Claude Code
+  advertises a running turn in the OSC title while printing nothing to the buffer, and nib
+  discarded the title — so a long, silent turn looked like your move, and (with notifications
+  on) nudged you about an agent that never wanted you. The title is now read as a working
+  signal.
+- **A working agent could flash to "idle" and back.** One poll where the agent's working
+  signal fell outside the sampled output window was enough to flip its row. A Working→Idle
+  change now has to persist for a second poll before the panel shows it.
+
+### Changed
+- nib has its own icon — a fountain-pen nib — instead of the default Tauri placeholder.
+- The agents panel drops each agent's last output line, and shows how long it has held its
+  status beside the working directory instead.
+
+### Known issues
+- The app is **not code-signed or notarized**. macOS Gatekeeper blocks it on first
+  launch; open it once via right-click → Open. See [README](README.md#install).
+
 ## [0.1.2] - 2026-07-14
 
 **Your files are safe now.** A whole-codebase review found four ways nib could silently lose
@@ -108,7 +140,8 @@ First tagged release. Universal macOS DMG, built and published from CI.
 - The app is **not code-signed or notarized**. macOS Gatekeeper blocks it on first
   launch; open it once via right-click → Open. See [README](README.md#install).
 
-[Unreleased]: https://github.com/biplav00/nib/compare/v0.1.2...HEAD
+[Unreleased]: https://github.com/biplav00/nib/compare/v0.1.3...HEAD
+[0.1.3]: https://github.com/biplav00/nib/compare/v0.1.2...v0.1.3
 [0.1.2]: https://github.com/biplav00/nib/compare/v0.1.1...v0.1.2
 [0.1.1]: https://github.com/biplav00/nib/compare/v0.1.0...v0.1.1
 [0.1.0]: https://github.com/biplav00/nib/releases/tag/v0.1.0
