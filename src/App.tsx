@@ -88,7 +88,6 @@ type AgentInfo = {
   name: string;
   status: AgentStatus;
   cwd: string | null;
-  last_line: string;
   status_since_ms: number;
 };
 

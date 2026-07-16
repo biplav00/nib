@@ -7,6 +7,7 @@ import { Terminal, type ITheme } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
 import { WebglAddon } from "@xterm/addon-webgl";
 import { WebLinksAddon } from "@xterm/addon-web-links";
+import { Unicode11Addon } from "@xterm/addon-unicode11";
 import { SearchAddon } from "@xterm/addon-search";
 import "@xterm/xterm/css/xterm.css";
 
@@ -132,34 +133,55 @@ export async function openTerminal(
   // Clickable links open in the system browser via Tauri's opener (not window.open,
   // which a webview blocks).
   term.loadAddon(new WebLinksAddon((_e, uri) => void openUrl(uri)));
-  // ponytail: stay on xterm's default Unicode width tables. Unicode 11 widths
-  // desync from the OS wcwidth that the shell/prompt/CLIs use, drifting glyphs
-  // on ambiguous-width chars (›, •, box-drawing). Re-add if emoji/CJK alignment
-  // matters more than agreeing with the programs being run.
+  // Unicode 11 widths. Measured against xterm's default (V6) tables: the two agree on every
+  // non-emoji codepoint — `›`, `•`, box-drawing and braille are width 1 in both — and differ
+  // only on emoji presentation (U+1F600 is 1 in V6, 2 in V11). V11 is the one that matches
+  // what modern producers (Node/Rust/Python width libs) advance, so dropping this desyncs
+  // emoji, and buys nothing elsewhere. 0.1.3 removed it on a bogus "ambiguous-width drift"
+  // theory and regressed emoji for no gain; don't remove it again without measuring first.
+  const unicode11 = new Unicode11Addon();
+  term.loadAddon(unicode11);
+  term.unicode.activeVersion = "11";
+
+  // The webview caps live WebGL contexts (~16) and force-loses the OLDEST when a new terminal
+  // pushes past it. Panes outlive tab switches, so a long session hits that cap — and oldest
+  // means the tab you actually live in, not the throwaway you just opened. xterm's contract:
+  // dispose the addon on loss and it falls back to the DOM renderer — without that the evicted
+  // pane keeps a dead renderer and silently stops painting. But dispose alone is permanent: the
+  // pane stays DOM-rendered forever, even once it's visible again. `sync` re-loads a fresh addon
+  // when a lost pane is next shown (a disposed addon can't be re-loaded; a new one on the same
+  // Terminal can), which turns the cap into an LRU over the panes you're actually looking at.
+  // Hidden panes render nothing (xterm pauses them via IntersectionObserver), so a context they
+  // lose is one they weren't using.
+  let webgl: WebglAddon | undefined;
+  let wantWebgl = opts.webgl;
+  const loadWebgl = () => {
+    try {
+      const addon = new WebglAddon();
+      addon.onContextLoss(() => {
+        addon.dispose();
+        webgl = undefined; // let `sync` re-acquire when this pane is shown again
+      });
+      term.loadAddon(addon);
+      webgl = addon;
+    } catch {
+      wantWebgl = false; // no WebGL here — keep the DOM renderer, and stop retrying
+    }
+  };
 
   term.open(container);
-  if (opts.webgl) {
-    try {
-      const webgl = new WebglAddon();
-      // The webview caps live WebGL contexts (~16) and force-loses the oldest when a new
-      // terminal pushes past it. Panes outlive tab switches, so a long session hits that cap.
-      // xterm's contract: dispose the addon on loss and it falls back to the DOM renderer —
-      // without this the evicted pane keeps a dead renderer and silently stops painting.
-      webgl.onContextLoss(() => webgl.dispose());
-      term.loadAddon(webgl);
-    } catch {
-      /* no WebGL — keep the default renderer */
-    }
-  }
+  if (wantWebgl) loadWebgl();
 
-  // On mount the pane hasn't reached its final layout size yet, but xterm measures its cell
-  // size at open() — so the first frame renders at a wrong (too-large, "zoomed") cell size
-  // until the ResizeObserver corrects it. Wait one frame for layout, re-apply the font to
-  // force a cell remeasure, then fit; keep the viewport hidden until then so nothing flashes.
+  // On mount the pane hasn't reached its final layout size yet, so the first frame can render
+  // at a wrong (too-large, "zoomed") size until the ResizeObserver corrects it. Wait one frame
+  // for layout, then fit; keep the viewport hidden until then so nothing flashes.
+  //
+  // This used to re-assign fontFamily/fontSize here "to force a cell remeasure". That was dead
+  // code: xterm's OptionsService only fires onOptionChange when the value actually *changes*
+  // (OptionsService.ts) and CharSizeService remeasures only off that event — so writing back
+  // the value the constructor already got did nothing at all. The rAF + fit is what works.
   container.style.visibility = "hidden";
   await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
-  term.options.fontFamily = opts.fontFamily;
-  term.options.fontSize = opts.fontSize;
   fit.fit();
   container.style.visibility = "";
 
@@ -282,6 +304,10 @@ export async function openTerminal(
   });
 
   const sync = () => {
+    // Re-acquire a WebGL context for a pane that lost one (see loadWebgl). The ResizeObserver
+    // below fires on both hide and show; offsetWidth is 0 while the tab is hidden, so this only
+    // re-loads for panes actually on screen — a hidden pane must not take a context back.
+    if (wantWebgl && !webgl && container.offsetWidth > 0) loadWebgl();
     fit.fit();
     void invoke("resize_pty", { id: sessionId, cols: term.cols, rows: term.rows });
   };

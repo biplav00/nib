@@ -81,9 +81,6 @@ pub struct AgentInfo {
     /// Working directory of the agent's pane (OSC-7 tracked; None until the shell reports
     /// one). The UI shows its basename to tell same-name agents apart.
     cwd: Option<String>,
-    /// The agent's most recent non-empty output line, for the sidebar. ANSI-stripped and
-    /// truncated to 80 chars. Changes as a working agent prints, which is a wanted re-emit.
-    last_line: String,
     /// Unix-epoch millis marking when the CURRENT `status` began — lets the UI show a
     /// duration ("blocked for 0:12"). Stable between status changes.
     status_since_ms: u64,
@@ -237,23 +234,6 @@ fn strip_ansi(bytes: &[u8]) -> String {
     // agent draws (box-drawing, ❯, ✓, emoji) came out as mojibake in the panel. Lossy because a
     // tail window can begin mid-codepoint — that's one replacement char, not a garbled line.
     String::from_utf8_lossy(&out).into_owned()
-}
-
-/// The agent's most recent non-empty output line, for sidebar display. Strips ANSI, takes
-/// the last line that is non-empty after trimming, and caps it at 80 chars (char-safe, so
-/// we never slice mid-codepoint) with a trailing '…'. Empty string if the tail has none.
-fn last_output_line(tail: &[u8]) -> String {
-    let text = strip_ansi(tail);
-    let Some(line) = text.lines().rev().find(|l| !l.trim().is_empty()) else {
-        return String::new();
-    };
-    let line = line.trim();
-    if line.chars().count() > 80 {
-        let truncated: String = line.chars().take(80).collect();
-        format!("{truncated}…")
-    } else {
-        line.to_string()
-    }
 }
 
 /// How many trailing non-empty lines count as "the prompt region" for block detection.
@@ -448,7 +428,6 @@ pub fn spawn_monitor(app: AppHandle) {
                     name: name.to_string(),
                     status,
                     cwd: p.cwd.clone(),
-                    last_line: last_output_line(&p.tail),
                     status_since_ms: since,
                 });
             }
@@ -481,7 +460,7 @@ pub fn spawn_monitor(app: AppHandle) {
 mod tests {
     use super::{
         debounce_idle, osc_title, prompt_region,
-        agent_for, last_output_line, reconcile_done, status_of, strip_ansi, AgentInfo, Status,
+        agent_for, reconcile_done, status_of, strip_ansi, AgentInfo, Status,
         DONE_LINGER, MAX_COL, WORKING_WINDOW,
     };
     use crate::pty::SessionId;
@@ -494,7 +473,6 @@ mod tests {
             name: "claude".to_string(),
             status: Status::Working,
             cwd: Some("/tmp".to_string()),
-            last_line: "thinking".to_string(),
             status_since_ms: 1000,
         }
     }
@@ -539,27 +517,6 @@ mod tests {
     }
 
     #[test]
-    fn last_line_skips_trailing_blanks() {
-        let raw = b"first line\nsecond line\n   \n\n";
-        assert_eq!(last_output_line(raw), "second line");
-        // Nothing but whitespace ⇒ empty.
-        assert_eq!(last_output_line(b"\n   \n\n"), "");
-        assert_eq!(last_output_line(b""), "");
-    }
-
-    #[test]
-    fn last_line_truncates_long_line_with_ellipsis() {
-        let raw = "x".repeat(200);
-        let out = last_output_line(raw.as_bytes());
-        assert_eq!(out.chars().count(), 81); // 80 chars + '…'
-        assert!(out.ends_with('…'));
-        assert_eq!(out, format!("{}…", "x".repeat(80)));
-        // A line of exactly 80 chars is left untouched (no ellipsis).
-        let exact = "y".repeat(80);
-        assert_eq!(last_output_line(exact.as_bytes()), exact);
-    }
-
-    #[test]
     fn status_working_when_recent() {
         assert_eq!(status_of(Duration::from_millis(100), "generating...", ""), Status::Working);
     }
@@ -583,7 +540,6 @@ mod tests {
         let raw = b"\x1b[1GEnter\x1b[7Gto\x1b[10Gconfirm\x1b[18G\xc2\xb7\x1b[20GEsc\x1b[24Gto\x1b[27Gcancel";
         let out = strip_ansi(raw);
         assert_eq!(out, "Enter to confirm · Esc to cancel");
-        assert_eq!(last_output_line(raw), "Enter to confirm · Esc to cancel");
     }
 
     #[test]

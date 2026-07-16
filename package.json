@@ -1,6 +1,6 @@
 {
   "name": "nib",
-  "version": "0.1.3",
+  "version": "0.1.4",
   "description": "Fast lightweight GUI terminal",
   "type": "module",
   "packageManager": "pnpm@10.33.0",

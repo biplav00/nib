@@ -7,6 +7,39 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.4] - 2026-07-16
+
+**0.1.3's terminal "fix" was wrong and is reverted.** It claimed to fix garbled TUI output; it
+fixed nothing and broke emoji instead. Take this update if you took 0.1.3.
+
+### Fixed
+- **Reverted 0.1.3's Unicode 11 removal.** 0.1.3 claimed nib's Unicode 11 character widths
+  disagreed with the `wcwidth` used by the programs nib runs, drifting ambiguous-width glyphs
+  (`›`, `•`, box-drawing) and smearing TUI output. That mechanism does not exist. Measured
+  against xterm's default (V6) tables, the two agree on **every** non-emoji codepoint — `›`,
+  `•`, box-drawing and braille are width 1 in both — and differ only on emoji presentation
+  (`😀` is 1 under V6, 2 under V11). So 0.1.3 fixed nothing and regressed emoji: they advanced
+  one column where the program that printed them advanced two. Unicode 11 is restored, and
+  **the garbled-output bug it claimed to fix is still open** — see Known issues.
+- **A pane that lost its GPU context never got it back.** The webview caps live WebGL contexts
+  (~16) and force-loses the oldest when a new terminal pushes past it — and "oldest" is the tab
+  you live in, not the throwaway you just opened. nib dropped that pane to the (slower) DOM
+  renderer permanently, even once it was on screen again, with no sign anything had changed.
+  A pane now takes a GPU context back when it's next shown, so the cap behaves like an LRU over
+  the panes you're actually looking at.
+
+### Removed
+- Dead code in terminal startup that re-assigned the font "to force a cell remeasure". xterm
+  only fires an option-change when the value actually changes, so writing back the value it
+  already had did nothing.
+
+### Known issues
+- **Garbled output in some full-screen TUI programs is still unfixed** (seen with Playwright's
+  reporter: text spread across the pane with letters dropped, surviving a resize). 0.1.3's
+  diagnosis was wrong; the cause is not yet established.
+- The app is **not code-signed or notarized**. macOS Gatekeeper blocks it on first
+  launch; open it once via right-click → Open. See [README](README.md#install).
+
 ## [0.1.3] - 2026-07-16
 
 **Terminal output stopped garbling itself.** TUI programs — test reporters especially — drew
@@ -140,7 +173,8 @@ First tagged release. Universal macOS DMG, built and published from CI.
 - The app is **not code-signed or notarized**. macOS Gatekeeper blocks it on first
   launch; open it once via right-click → Open. See [README](README.md#install).
 
-[Unreleased]: https://github.com/biplav00/nib/compare/v0.1.3...HEAD
+[Unreleased]: https://github.com/biplav00/nib/compare/v0.1.4...HEAD
+[0.1.4]: https://github.com/biplav00/nib/compare/v0.1.3...v0.1.4
 [0.1.3]: https://github.com/biplav00/nib/compare/v0.1.2...v0.1.3
 [0.1.2]: https://github.com/biplav00/nib/compare/v0.1.1...v0.1.2
 [0.1.1]: https://github.com/biplav00/nib/compare/v0.1.0...v0.1.1
