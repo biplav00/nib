@@ -67,8 +67,23 @@ jobs:
         with:
           node-version: 22
           cache: pnpm
+      # cargo test/clippy link the Tauri stack, which on Linux needs these system libs — without
+      # them `glib-sys` fails to build and the gate dies at exit 101 instead of verifying
+      # anything. Kept in step with ci.yml's `rust` job, which installs the same set.
+      - if: steps.check.outputs.release == 'true'
+        name: Install Tauri system dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            libwebkit2gtk-4.1-dev \
+            libappindicator3-dev \
+            librsvg2-dev \
+            patchelf \
+            libxdo-dev
       - if: steps.check.outputs.release == 'true'
         uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
       - if: steps.check.outputs.release == 'true'
         uses: Swatinem/rust-cache@v2
         with:
