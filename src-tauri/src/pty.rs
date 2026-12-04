@@ -1,9 +1,9 @@
-//! Session registry + PTY commands (walking skeleton).
+//! Session registry + PTY commands.
 //!
 //! Backend owns every Session, keyed by a stable id, independent of the Tab UI
-//! (ADR-0004). Output streams over a per-Session Tauri Channel; input arrives via
-//! `write_pty`. Output is forwarded immediately for now — coalescing (ADR-0003) and
-//! raw-byte transport (ADR-0002) land in the next build step.
+//! (ADR-0004). Output streams as coalesced raw bytes (ADR-0002/0003) over a per-Session
+//! Tauri Channel, with ack-based flow control; input arrives via `write_pty`. When the
+//! shell exits, one final EMPTY message tells the frontend (see the flusher).
 
 use std::collections::HashMap;
 use std::io::{Read, Write};
@@ -155,10 +155,6 @@ fn shell_from_env(shell_env: Option<String>) -> (String, Vec<String>) {
     }
 }
 
-fn home_dir() -> Option<String> {
-    std::env::var("HOME").or_else(|_| std::env::var("USERPROFILE")).ok()
-}
-
 /// Take the next output batch from `pending`, clamped to SIZE_CAP, leaving the remainder
 /// in order. Taking the whole buffer was fine when the flusher never parked, but under
 /// backpressure the reader fills `pending` to PENDING_CAP while the flusher waits — so an
@@ -203,7 +199,7 @@ pub fn create_session(
     // Restore into the saved cwd if it still exists, else fall back to home.
     let start_dir = cwd
         .filter(|d| std::path::Path::new(d).is_dir())
-        .or_else(home_dir);
+        .or_else(|| crate::fs::home_dir().ok());
     if let Some(dir) = start_dir {
         cmd.cwd(dir);
     }
@@ -292,6 +288,7 @@ pub fn create_session(
     let pending_s = pending.clone();
     thread::spawn(move || {
         let (lock, cv) = &*pending;
+        let mut exited = false;
         loop {
             // Wait for the webview to catch up before queueing more. Without this the send
             // below is fire-and-forget into an unbounded queue (see IN_FLIGHT_CAP).
@@ -309,7 +306,8 @@ pub fn create_session(
                 guard = cv.wait(guard).unwrap();
             }
             if guard.is_empty() {
-                break; // done + drained
+                exited = true; // done + drained: the shell is gone
+                break;
             }
             // Coalesce: keep accumulating until SIZE_CAP bytes or TIME_CAP elapsed.
             let deadline = Instant::now() + TIME_CAP;
@@ -334,6 +332,11 @@ pub fn create_session(
             if channel.send(Response::new(batch)).is_err() {
                 break;
             }
+        }
+        // An empty batch is the exit signal: real batches are never empty, and sending it on
+        // the same channel guarantees it lands after the last byte of output.
+        if exited {
+            let _ = channel.send(Response::new(Vec::new()));
         }
         // Unpark the reader if it's stuck at PENDING_CAP — nothing will drain this session
         // again. (No notify on `in_flight`: this thread is its only waiter.)
@@ -390,6 +393,16 @@ pub fn write_pty(registry: State<Registry>, id: SessionId, data: String) -> Resu
         let _ = s.input.send(data.into_bytes());
     }
     Ok(())
+}
+
+/// Like `write_pty`, but raw bytes: xterm's `onBinary` emits non-UTF-8 data (legacy X10 mouse
+/// reports past column 95), which a `String` would re-encode into the wrong bytes.
+#[tauri::command]
+pub fn write_pty_bytes(registry: State<Registry>, id: SessionId, data: Vec<u8>) {
+    let inner = registry.0.lock().unwrap();
+    if let Some(s) = inner.sessions.get(&id) {
+        let _ = s.input.send(data);
+    }
 }
 
 #[tauri::command]
