@@ -6,27 +6,6 @@ use serde::Serialize;
 use std::path::Path;
 use std::process::Command;
 
-/// Expand a leading `~` to `$HOME`. Mirrors `fs::expand_path` but kept local so this module
-/// doesn't couple to the filesystem commands. Non-`~` paths pass through unchanged.
-fn expand_path(path: &str) -> String {
-    let trimmed = path.trim();
-    if trimmed == "~" || trimmed.is_empty() {
-        return home_dir().unwrap_or_else(|| trimmed.to_string());
-    }
-    if let Some(rest) = trimmed.strip_prefix("~/") {
-        if let Some(home) = home_dir() {
-            return format!("{home}/{rest}");
-        }
-    }
-    trimmed.to_string()
-}
-
-fn home_dir() -> Option<String> {
-    std::env::var("HOME")
-        .or_else(|_| std::env::var("USERPROFILE"))
-        .ok()
-}
-
 /// One changed path. `x`/`y` are the porcelain index/worktree status codes (e.g. 'M', 'A',
 /// 'D', 'R', '?'); the frontend maps them to a colour + badge.
 #[derive(Serialize)]
@@ -134,7 +113,7 @@ fn parse_branch_header(hdr: &str, st: &mut GitStatus) {
 // still can't disambiguate a literal NUL — vanishingly rare, not worth the complexity).
 #[tauri::command(async)]
 pub fn git_status(path: String) -> GitStatus {
-    let dir = expand_path(&path);
+    let dir = crate::fs::expand_path(&path).unwrap_or(path);
     let Some(root) = run(&dir, &["rev-parse", "--show-toplevel"]) else {
         return GitStatus::default();
     };
@@ -196,7 +175,7 @@ fn parse_diff(stdout: &str) -> Vec<DiffLine> {
 /// file is untracked, unchanged, or not in a repo.
 #[tauri::command(async)]
 pub fn git_file_diff(path: String) -> Vec<DiffLine> {
-    let file = expand_path(&path);
+    let file = crate::fs::expand_path(&path).unwrap_or(path);
     // `git -C` takes a directory: run from the file's parent and pass the file as a pathspec.
     // (Handing `-C` the file itself makes git fatal, which silently yielded an empty gutter.)
     let Some(dir) = Path::new(&file).parent().and_then(|p| p.to_str()) else {
@@ -204,7 +183,7 @@ pub fn git_file_diff(path: String) -> Vec<DiffLine> {
     };
     let Some(out) = run(
         dir,
-        &["--no-pager", "diff", "--no-color", "-U0", "HEAD", "--", &file],
+        &["--no-pager", "diff", "--no-ext-diff", "--no-color", "-U0", "HEAD", "--", &file],
     ) else {
         return Vec::new();
     };
