@@ -40,45 +40,14 @@ import Settings from "./Settings";
 import CommandPalette, { type PaletteCommand } from "./CommandPalette";
 import FileTree from "./FileTree";
 import { applyChrome, themeById } from "./themes";
+import { DEFAULT_CONFIG, DEFAULT_KEYMAP, buildKeybindings, type Config, type Profile } from "./appConfig";
+import { indexGitMarks, type GitFile, type GitStatus } from "./gitMarks";
+import { maxNodeId, type PersistLeaf, type PersistState, type PersistTab } from "./persist";
 import "./App.css";
 
 type Tab = { id: number; title: string; root: Node; activeLeaf: number };
 // A pane leaf is either a terminal or a file editor. Terminal is the default (absent = term).
 type LeafKind = { type: "term" } | { type: "editor"; path: string } | { type: "pdf"; path: string };
-
-// Git state (backend git::GitStatus). `x`/`y` are porcelain index/worktree status codes.
-type GitFile = { path: string; rel: string; x: string; y: string };
-type GitStatus = {
-  branch: string | null;
-  detached: boolean;
-  ahead: number;
-  behind: number;
-  root: string | null;
-  files: GitFile[];
-};
-type GitMark = "modified" | "added" | "untracked" | "deleted" | "dir";
-
-// A launch profile: a named shell (optionally with args + a starting cwd). Lives in
-// settings.json under `profiles`; picked from the new-tab caret menu.
-type Profile = { name: string; shell: string; args?: string[]; cwd?: string | null };
-
-type Config = {
-  version: number;
-  font_family: string;
-  font_size: number;
-  shell: string | null;
-  theme: string;
-  // combo → commandId overrides, merged over the built-in KEYMAP (edit in settings.json).
-  keybindings: Record<string, string>;
-  profiles: Profile[];
-  webgl: boolean;
-};
-
-// Persisted per-tab layout: the whole pane split-tree + per-leaf cwd, so splits survive
-// a restart (editor leaves restore as terminals — open files are transient).
-type PersistLeaf = { id: number; cwd: string | null };
-type PersistTab = { title: string; root: Node; active: number; leaves: PersistLeaf[] };
-type PersistState = { version: number; tabs: PersistTab[] };
 
 // One recognized agent CLI running in a session (emitted by the Rust monitor).
 // `done` = the agent process just exited (lingers briefly, then the row drops).
@@ -91,65 +60,6 @@ type AgentInfo = {
   status_since_ms: number;
 };
 
-const DEFAULT_CONFIG: Config = {
-  version: 1,
-  font_family: 'ui-monospace, "SF Mono", Menlo, Consolas, monospace',
-  font_size: 13,
-  shell: null,
-  theme: "dark",
-  keybindings: {},
-  profiles: [],
-  webgl: true,
-};
-
-// Built-in keybindings. User overrides from settings.json (`keybindings`) merge over these.
-const DEFAULT_KEYMAP: Keymap = {
-  "Cmd+T": "tab.new",
-  "Cmd+W": "pane.close",
-  "Cmd+Shift+W": "tab.close",
-  "Cmd+D": "pane.split.right",
-  "Cmd+Shift+D": "pane.split.down",
-  "Cmd+]": "pane.next",
-  "Cmd+[": "pane.prev",
-  "Cmd+Alt+ArrowRight": "tab.next",
-  "Cmd+Alt+ArrowLeft": "tab.prev",
-  "Cmd+C": "terminal.copy",
-  "Cmd+V": "terminal.paste",
-  "Cmd+F": "view.search",
-  "Cmd+K": "view.palette",
-  "Cmd+B": "view.sidebar",
-  "Cmd+E": "view.explorer",
-  "Cmd+Shift+B": "pane.broadcast",
-  "Cmd+,": "view.settings",
-  "Cmd+S": "editor.save",
-};
-
-// Human labels + grouping for the Settings > Keybindings view (Terax-style reference list).
-const KEY_SECTIONS: { group: string; items: [string, string][] }[] = [
-  { group: "Tabs", items: [["tab.new", "New tab"], ["tab.close", "Close tab"], ["tab.next", "Next tab"], ["tab.prev", "Previous tab"]] },
-  { group: "Panes", items: [["pane.split.right", "Split right"], ["pane.split.down", "Split down"], ["pane.close", "Close pane"], ["pane.next", "Focus next pane"], ["pane.prev", "Focus previous pane"], ["pane.broadcast", "Broadcast input to panes"]] },
-  { group: "View", items: [["view.explorer", "Toggle file explorer"], ["view.sidebar", "Toggle agents panel"], ["view.search", "Find"], ["view.palette", "Command palette"], ["view.settings", "Settings"]] },
-  { group: "Editor", items: [["editor.save", "Save file"]] },
-  { group: "Terminal", items: [["terminal.copy", "Copy"], ["terminal.paste", "Paste"]] },
-];
-const KEY_SYMBOLS: Record<string, string> = {
-  Cmd: "⌘", Shift: "⇧", Alt: "⌥", Ctrl: "⌃",
-  ArrowRight: "→", ArrowLeft: "←", ArrowUp: "↑", ArrowDown: "↓",
-};
-// Build the grouped, display-ready keybinding list from an effective keymap (combo→id).
-const buildKeybindings = (km: Keymap) => {
-  const idToCombo: Record<string, string> = {};
-  for (const [combo, id] of Object.entries(km)) idToCombo[id] = combo;
-  const keysOf = (id: string): string[] => {
-    const combo = idToCombo[id];
-    return combo ? combo.split("+").map((tk) => KEY_SYMBOLS[tk] ?? tk) : [];
-  };
-  return KEY_SECTIONS.map((s) => ({
-    group: s.group,
-    items: s.items.map(([id, label]) => ({ id, label, keys: keysOf(id) })),
-  }));
-};
-
 const FULL: Rect = { x: 0, y: 0, w: 100, h: 100 };
 
 // A detached plain-object copy of a pane tree. The pure tree ops (splitLeaf/closeLeaf/
@@ -157,10 +67,6 @@ const FULL: Rect = { x: 0, y: 0, w: 100, h: 100 };
 // object Solid's store is backed by, setState merges the new tree INTO it in place and can
 // build a self-cycle (root.a === root). Cloning severs all identity with the live store.
 const snapshot = (root: Node): Node => structuredClone(unwrap(root));
-
-// Largest node id in a tree (leaf or branch), so restore can bump the id counter past it.
-const maxNodeId = (n: Node): number =>
-  n.kind === "leaf" ? n.id : Math.max(n.id, maxNodeId(n.a), maxNodeId(n.b));
 
 function App() {
   const [state, setState] = createStore<{ tabs: Tab[]; activeId: number }>({
@@ -273,6 +179,7 @@ function App() {
       return next;
     });
     setRenaming(null);
+    schedulePersist();
   };
   // Reorder tabs by drag-and-drop: move the dragged tab to the drop target's position.
   const reorderTabs = (fromId: number, toId: number) => {
@@ -312,24 +219,9 @@ function App() {
     void pollGit();
   };
 
-  // Git decoration for one explorer row: a file's own status, or "dir" for a folder that
-  // contains changes. Exact absolute-path match (ponytail: misses under symlinked repo roots).
-  const gitMark = (path: string, isDir: boolean): GitMark | undefined => {
-    const g = git();
-    if (!g || !g.files.length) return undefined;
-    const clean = path.replace(/\/+$/, "");
-    if (isDir) {
-      const prefix = clean + "/";
-      return g.files.some((f) => f.path.startsWith(prefix)) ? "dir" : undefined;
-    }
-    const f = g.files.find((x) => x.path === clean);
-    if (!f) return undefined;
-    const c = f.x === " " ? f.y : f.x;
-    if (c === "?" || f.y === "?") return "untracked";
-    if (c === "A") return "added";
-    if (c === "D" || f.y === "D") return "deleted";
-    return "modified"; // M, R, C, U, …
-  };
+  // Git decoration for one explorer row (see indexGitMarks); rebuilt once per git update.
+  const gitMarks = createMemo(() => indexGitMarks(git()));
+  const gitMark = (path: string, isDir: boolean) => gitMarks()(path, isDir);
 
   // --- Editor dirty state (unsaved-changes dot + close guard) ---
   const [dirtyLeaves, setDirtyLeaves] = createSignal<ReadonlySet<number>>(new Set());
@@ -366,7 +258,8 @@ function App() {
       .flatMap((t) => leafIds(t.root))
       .filter((id) => dirtyLeaves().has(id));
     const name = dirty.length === 1 ? dirtyName(dirty[0]) : `${dirty.length} files`;
-    confirmDirty(name, dirty, () => void getCurrentWindow().destroy());
+    // Persist first: the debounce/5s timer would otherwise drop the last few seconds of changes.
+    confirmDirty(name, dirty, () => void persist().finally(() => getCurrentWindow().destroy()));
   };
 
   // --- File explorer ---
@@ -533,9 +426,18 @@ function App() {
     const k = leafKind.get(leafId);
     return k?.type === "editor" ? baseName(k.path) : "file";
   };
-  const swapEditorFile = (tabId: number, leafId: number, path: string) => {
+  const swapEditorFile = async (tabId: number, leafId: number, path: string) => {
+    // Load first: if the read fails (a directory, a deleted file) the pane keeps its old file
+    // AND its old name, instead of showing the new name over the old text.
+    const ed = editors.get(leafId);
+    if (ed) {
+      try {
+        await ed.setFile(path);
+      } catch {
+        return;
+      }
+    }
     leafKind.set(leafId, { type: "editor", path });
-    void editors.get(leafId)?.setFile(path);
     editorSetName.get(leafId)?.(relName(tabId, path));
     editorRefreshMd.get(leafId)?.(path);
     focusLeaf(tabId, leafId);
@@ -548,7 +450,7 @@ function App() {
     if (!t) return;
     const existing = leafIds(t.root).find((id) => leafKind.get(id)?.type === "editor");
     if (existing !== undefined) {
-      confirmDirty(dirtyName(existing), [existing], () => swapEditorFile(t.id, existing, path));
+      confirmDirty(dirtyName(existing), [existing], () => void swapEditorFile(t.id, existing, path));
       return;
     }
     const branchId = nextPaneId++;
@@ -569,7 +471,7 @@ function App() {
       if (reuse) {
         confirmDirty(dirtyName(reuse.activeLeaf), [reuse.activeLeaf], () => {
           setState("activeId", reuse.id);
-          swapEditorFile(reuse.id, reuse.activeLeaf, path);
+          void swapEditorFile(reuse.id, reuse.activeLeaf, path);
         });
         return;
       }
@@ -631,7 +533,7 @@ function App() {
     id: "editor.save",
     run: () => {
       const t = activeTab();
-      if (t) void editors.get(t.activeLeaf)?.save();
+      if (t) editors.get(t.activeLeaf)?.save().catch(() => { /* shown in the editor header */ });
     },
   });
   registry.register({
@@ -663,19 +565,10 @@ function App() {
   registry.register({ id: "pane.broadcast", run: () => setBroadcast((v) => !v) });
 
   // Command palette (Cmd+K): every labelled command + its current key, run via the registry.
-  const paletteCommands = (): PaletteCommand[] => {
-    const km = keymap();
-    const idToCombo: Record<string, string> = {};
-    for (const [combo, id] of Object.entries(km)) idToCombo[id] = combo;
-    return KEY_SECTIONS.flatMap((s) =>
-      s.items.map(([id, label]) => ({
-        id,
-        label,
-        group: s.group,
-        keys: idToCombo[id] ? idToCombo[id].split("+").map((tk) => KEY_SYMBOLS[tk] ?? tk) : undefined,
-      })),
+  const paletteCommands = (): PaletteCommand[] =>
+    buildKeybindings(keymap()).flatMap((s) =>
+      s.items.map(({ id, label, keys }) => ({ id, label, group: s.group, keys: keys.length ? keys : undefined })),
     );
-  };
 
   // Open a path token clicked in the terminal. Relative tokens resolve against the pane's
   // live cwd; absolute/~ paths open as-is. (Directories will just fail to open — files only.)
@@ -749,10 +642,10 @@ function App() {
                 /* keep last-known */
               }
             }
-            return { id, cwd };
+            return { id, cwd, shell: leafShell.get(id), args: leafArgs.get(id) };
           }),
         );
-        return { title: t.title, root: snapshot(t.root), active: t.activeLeaf, leaves };
+        return { title: t.title, name: renamed()[t.id], root: snapshot(t.root), active: t.activeLeaf, leaves };
       }),
     );
     const payload = JSON.stringify({ version: 2, tabs } satisfies PersistState);
@@ -774,13 +667,19 @@ function App() {
       openTab(t.title, anyT.cwd ?? undefined);
       return;
     }
-    for (const l of t.leaves ?? []) leafCwd.set(l.id, l.cwd ?? undefined);
+    for (const l of t.leaves ?? []) {
+      leafCwd.set(l.id, l.cwd ?? undefined);
+      leafShell.set(l.id, l.shell);
+      leafArgs.set(l.id, l.args);
+    }
     nextPaneId = Math.max(nextPaneId, maxNodeId(t.root) + 1);
     const ids = leafIds(t.root);
     const active = ids.includes(t.active) ? t.active : ids[0];
     const id = nextTabId++;
     setState("tabs", (tabs) => [...tabs, { id, title: t.title, root: t.root, activeLeaf: active }]);
     setState("activeId", id);
+    const name = t.name;
+    if (name) setRenamed((prev) => ({ ...prev, [id]: name }));
   };
   let persistTimer: number | undefined;
   const schedulePersist = () => {
@@ -847,6 +746,7 @@ function App() {
       /* leave blank; paths just won't collapse to ~ */
     }
     const pollAll = async () => {
+      for (const e of editors.values()) void e.reload(true).catch(() => {});
       await pollCwds();
       await pollGit();
     };
@@ -949,7 +849,23 @@ function App() {
   // Open the right thing in a freshly-mounted pane leaf (terminal or editor). An editor leaf
   // gets a header bar (filename · language · Ln:Col · indent · unsaved dot) above the CM6 view,
   // updated imperatively from the editor's callbacks.
-  const mountLeaf = async (tabId: number, leafId: number, el: HTMLElement) => {
+  const mountLeaf = (tabId: number, leafId: number, el: HTMLElement) =>
+    mountLeafContent(tabId, leafId, el).catch((e) => {
+      mountTokens.delete(leafId);
+      const k = leafKind.get(leafId);
+      const box = document.createElement("div");
+      box.className = "pane-error";
+      const title = document.createElement("b");
+      title.textContent = k && k.type !== "term" ? `Couldn't open ${baseName(k.path)}` : "Couldn't start the shell";
+      const detail = document.createElement("span");
+      detail.textContent = String(e);
+      const hint = document.createElement("span");
+      hint.className = "pane-error-hint";
+      hint.textContent = k ? "Close the pane with ⌘W." : "Check Shell override or the profile in Settings (⌘,), then close this pane with ⌘W.";
+      box.append(title, detail, hint);
+      el.replaceChildren(box);
+    });
+  const mountLeafContent = async (tabId: number, leafId: number, el: HTMLElement) => {
     const lk = leafKind.get(leafId);
     const token = { cancelled: false };
     mountTokens.set(leafId, token);
