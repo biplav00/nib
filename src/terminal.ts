@@ -256,46 +256,91 @@ export async function openTerminal(
     });
   }
 
-  // Flow control (see IN_FLIGHT_CAP in pty.rs): ack each batch once xterm has *parsed* it, not
-  // merely received it — that's what term.write's callback means, and it's the only signal that
-  // tracks the parser rather than the IPC layer. Batches can arrive before create_session has
-  // returned the id, so those acks are held and flushed once it does.
-  let sid: number | undefined;
-  let ackDebt = 0;
-  const ack = (n: number) => {
-    if (sid === undefined) {
-      ackDebt += n;
-      return;
-    }
-    void invoke("ack_pty", { id: sid, n }).catch(() => {
-      /* session closed — the backend drops acks for unknown ids */
+  // One shell process at a time; `start` (re)creates it, so an exited pane can restart in place.
+  // `sessionId` is the live one — read through the getter on the returned object.
+  let sessionId = -1;
+  let exited = false;
+  let restartCwd: string | undefined;
+  const start = async (cwd: string | undefined): Promise<void> => {
+    // Flow control (see IN_FLIGHT_CAP in pty.rs): ack each batch once xterm has *parsed* it, not
+    // merely received it — that's what term.write's callback means, and it's the only signal that
+    // tracks the parser rather than the IPC layer. Batches can arrive before create_session has
+    // returned the id, so those acks are held and flushed once it does. Scoped per start, so a
+    // late ack from a previous (exited) shell can never credit the new one.
+    let id: number | undefined;
+    let ackDebt = 0;
+    let earlyExit = false;
+    const ack = (n: number) => {
+      if (id === undefined) {
+        ackDebt += n;
+        return;
+      }
+      void invoke("ack_pty", { id, n }).catch(() => {
+        /* session closed — the backend drops acks for unknown ids */
+      });
+    };
+    const output = new Channel<ArrayBuffer>();
+    output.onmessage = (buf) => {
+      // An empty batch is the backend's "shell exited" signal (see the flusher in pty.rs).
+      if (buf.byteLength === 0) {
+        if (id === undefined) earlyExit = true;
+        else void onExit(id);
+        return;
+      }
+      const n = buf.byteLength;
+      term.write(new Uint8Array(buf), () => ack(n));
+    };
+    id = await invoke<number>("create_session", {
+      cols: term.cols,
+      rows: term.rows,
+      channel: output,
+      cwd: cwd ?? null,
+      shell: opts.shell ?? null,
+      args: opts.args ?? null,
+    });
+    sessionId = id;
+    exited = false;
+    if (ackDebt > 0) ack(ackDebt);
+    if (earlyExit) void onExit(id);
+  };
+  const onExit = async (id: number) => {
+    if (id !== sessionId) return;
+    exited = true;
+    // Remember where the shell was so a restart lands in the same place, then free the session.
+    restartCwd = (await invoke<string | null>("session_cwd", { id }).catch(() => null)) ?? opts.cwd;
+    void invoke("close_session", { id });
+    term.write("\r\n\x1b[2m[Process exited — press Enter to restart, ⌘W to close]\x1b[0m\r\n");
+  };
+  const restart = () => {
+    exited = false; // block a second Enter while the new shell spawns
+    term.write("\r\n");
+    start(restartCwd).catch((e) => {
+      exited = true;
+      term.write(`\x1b[31m[Couldn't restart: ${e}]\x1b[0m\r\n`);
     });
   };
 
-  const output = new Channel<ArrayBuffer>();
-  output.onmessage = (buf) => {
-    const n = buf.byteLength;
-    term.write(new Uint8Array(buf), () => ack(n));
-  };
-
-  const sessionId = await invoke<number>("create_session", {
-    cols: term.cols,
-    rows: term.rows,
-    channel: output,
-    cwd: opts.cwd ?? null,
-    shell: opts.shell ?? null,
-    args: opts.args ?? null,
-  });
-  sid = sessionId;
-  if (ackDebt > 0) {
-    const n = ackDebt;
-    ackDebt = 0;
-    ack(n);
+  try {
+    await start(opts.cwd);
+  } catch (e) {
+    // Don't leak a live xterm (and its WebGL context) behind a pane that failed to open.
+    pathLinkSub?.dispose();
+    term.dispose();
+    throw e;
   }
 
   const dataSub = term.onData((data) => {
+    if (exited) {
+      if (data === "\r") restart();
+      return; // a dead pane swallows typing instead of writing into nothing
+    }
     void invoke("write_pty", { id: sessionId, data });
     opts.onInput?.(data);
+  });
+  // xterm's binary strings carry one byte per char (legacy mouse reports); send them raw.
+  const binarySub = term.onBinary((data) => {
+    if (exited) return;
+    void invoke("write_pty_bytes", { id: sessionId, data: Array.from(data, (c) => c.charCodeAt(0) & 0xff) });
   });
 
   const titleCbs: Array<(t: string) => void> = [];
@@ -322,7 +367,9 @@ export async function openTerminal(
   ro.observe(container);
 
   return {
-    sessionId,
+    get sessionId() {
+      return sessionId;
+    },
     fitAndSync: sync,
     setFont: (family, size) => {
       term.options.fontFamily = family;
@@ -345,11 +392,12 @@ export async function openTerminal(
     },
     clearSearch: () => search.clearDecorations(),
     sendInput: (data) => {
-      void invoke("write_pty", { id: sessionId, data });
+      if (!exited) void invoke("write_pty", { id: sessionId, data });
     },
     dispose: () => {
       ro.disconnect();
       dataSub.dispose();
+      binarySub.dispose();
       titleSub.dispose();
       pathLinkSub?.dispose();
       void invoke("close_session", { id: sessionId });
