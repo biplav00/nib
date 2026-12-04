@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>nib · editor</title><link rel="stylesheet" href="nib.css"></head>
+<body><script src="kit.js"></script><script>
+const { I, win, term, prompt, explorer } = Kit;
+
+const SRC = [
+  ['<span class="k">export async function</span> <span class="f">openEditor</span>(parent, opts) {', ""],
+  ['  <span class="k">const</span> first = <span class="k">await</span> <span class="f">invoke</span>(<span class="s">"read_file"</span>, { path });', ""],
+  ['  <span class="k">const</span> crlf = first.content.<span class="f">includes</span>(<span class="s">"\\r\\n"</span>);', "add"],
+  ['  <span class="k">const</span> save = <span class="k">async</span> () => {', ""],
+  ['    <span class="cm">// refuse if the file changed on disk since we loaded it</span>', "add"],
+  ['    <span class="k">const</span> disk = <span class="k">await</span> <span class="f">invoke</span>(<span class="s">"read_file"</span>, { path });', "mod"],
+  ['    <span class="k">if</span> (disk.content !== loaded) <span class="k">return</span> <span class="f">conflict</span>();', "mod"],
+  ['    <span class="k">await</span> <span class="f">invoke</span>(<span class="s">"write_file"</span>, { path, content });', ""],
+  ['  };', "del"],
+  ['}', ""],
+];
+const code = (o = {}) => `<div class="code"><div class="gut">${SRC.map((l, i) => `<div class="${o.gutter === false ? "" : l[1]}">${i + 1}</div>`).join("")}</div>
+  <div class="src ${o.ro ? "ro" : ""}">${(o.lines ?? SRC.map((l) => l[0])).join("\n")}</div></div>`;
+const head = (o = {}) => `<div class="edh"><span class="nm">${o.name ?? "src/editor.ts"}</span>${o.dirty ? '<span class="ddot"></span>' : ""}${o.md ? `<button class="mdbtn ${o.md === "on" ? "on" : ""}">${o.md === "on" ? "Edit" : "Preview"}</button>` : ""}
+  <span class="meta">${o.pill ?? ""}<span>${o.lang ?? "TypeScript"}</span><span>Ln 7, Col 41</span><span>Spaces 2</span><span>${o.eol ?? "LF"}</span></span></div>`;
+const ed = (o = {}) => `<div class="pane focus">${head(o)}${o.body ?? code(o)}${o.banner ?? ""}</div>`;
+const shot = (pane, o = {}) => win({ rail: false, strip: { tabs: [{ t: "zsh" }, { t: o.tab ?? "editor.ts", dirty: o.dirty }], active: 1, explorer: true },
+  left: explorer(), status: { agents: false }, panes: term(`${prompt("~/dev/nib", "claude")}\n<span style="color:var(--fg)">⏺ Update(src/editor.ts)</span>`) + pane, overlay: o.overlay });
+
+Kit.page("Editor", "The editor pane next to a terminal. The states that matter most are the ones where your text and the file on disk disagree, because an agent in the next pane may be editing the same file (issue 1).", [
+  {
+    title: "Editor pane",
+    why: "The header carries the state: dot = unsaved, pill = something needs attention. Bars inside the pane only appear when you have to decide something.",
+    states: {
+      "Clean": () => shot(ed()),
+      "Unsaved": () => shot(ed({ dirty: true }), { dirty: true }),
+      "Reloaded from disk": () => shot(ed({ pill: '<span class="pill info">reloaded</span>' }), {
+        overlay: `<div class="toast"><span class="dot idle"></span><span>editor.ts changed on disk (claude). Reloaded; you had no edits.</span><button class="btn ghost">Undo</button></div>` }),
+      "Conflict": () => shot(ed({ dirty: true, pill: '<span class="pill warn">changed on disk</span>',
+        banner: `<div class="banner warn"><span class="dot work"></span><div class="msg">Someone else changed this file since you opened it<small>claude · 6 lines · 12s ago</small></div>
+          <button class="btn">Compare</button><button class="btn">Reload theirs</button><button class="btn primary">Keep mine</button></div>` }), { dirty: true }),
+      "Compare": () => shot(`<div class="pane focus">${head({ dirty: true, pill: '<span class="pill warn">comparing</span>' })}
+        <div style="display:flex;flex:1;min-height:0"><div style="flex:1;border-right:1px solid var(--border)"><div class="side-h">Yours (unsaved)</div>${code({ gutter: false })}</div>
+        <div style="flex:1"><div class="side-h">On disk</div>${code({ gutter: false, lines: SRC.map((l) => l[0]).map((l, i) => i === 6 ? `<span style="background:color-mix(in srgb,var(--idle) 20%,transparent)">${l}  <span class="cm">// + guard</span></span>` : l) })}</div></div>
+        <div class="banner"><div class="msg">Pick a side, or edit yours and save.</div><button class="btn">Use disk</button><button class="btn primary">Keep mine</button></div></div>`, { dirty: true }),
+      "Save failed": () => shot(ed({ dirty: true, pill: '<span class="pill err">save failed</span>',
+        banner: `<div class="banner err"><span class="dot block"></span><div class="msg">Couldn't save editor.ts<small>Permission denied (os error 13)</small></div><button class="btn primary">Retry ⌘S</button><button class="btn">Save as…</button></div>` }), { dirty: true }),
+      "CRLF file": () => shot(ed({ eol: '<span style="color:var(--fg)">CRLF</span>' })),
+    },
+    spec: [
+      "Conflict detection runs on save <i>and</i> on the 1.2s poll, not only when the window regains focus. Without that, the file next to a working agent is never re-checked.",
+      "Keep mine overwrites on purpose. Reload theirs drops your edits but they stay in undo (⌘Z brings them back).",
+      "Line endings are shown and preserved: a CRLF file saves as CRLF (issue 2).",
+    ],
+  },
+  {
+    title: "Read-only and special files",
+    why: "Never pretend a file is editable when saving would damage it.",
+    states: {
+      "Binary": () => shot(ed({ name: "icons/icon.icns", lang: "Binary", pill: '<span class="pill info">read-only</span>',
+        body: `<div class="empty"><div><div class="ic">${I.file}</div><h3>Binary file</h3><p>412 KB. nib only edits text.</p><div class="acts"><button class="btn">Reveal in Finder</button><button class="btn">Open with default app</button></div></div></div>` }), { tab: "icon.icns" }),
+      "Too large": () => shot(ed({ name: "logs/server.log", lang: "Log", pill: '<span class="pill info">first 1 MB · read-only</span>', ro: true,
+        lines: ["2026-12-04T09:00:01Z INFO boot", "2026-12-04T09:00:02Z INFO listening :8080", "…"], gutter: false }), { tab: "server.log" }),
+      "Not UTF-8": () => shot(ed({ name: "legacy/notes.txt", lang: "Plain Text", pill: '<span class="pill warn">Latin-1? read-only</span>', ro: true, gutter: false,
+        lines: ["caf� au lait", "cr�me br�l�e"], banner: `<div class="banner warn"><div class="msg">Not valid UTF-8, so editing could corrupt it.</div><button class="btn">Reopen as Latin-1</button></div>` }), { tab: "notes.txt" }),
+      "Couldn't open": () => shot(`<div class="pane focus">${head({ name: "src/old.ts", lang: "—" })}<div class="empty"><div><div class="ic" style="color:var(--block)">${I.warn}</div>
+        <h3>Couldn't open src/old.ts</h3><p>No such file or directory. It may have been deleted or renamed.</p><div class="acts"><button class="btn">Close pane</button></div></div></div></div>`, { tab: "old.ts" }),
+    },
+  },
+  {
+    title: "Markdown and PDF",
+    why: "The preview renders the unsaved buffer, so you see your edits before saving.",
+    states: {
+      "Markdown edit": () => shot(ed({ name: "docs/ISSUES.md", lang: "Markdown", md: "off", gutter: false,
+        lines: ["# Known issues", "", "### 1. Saving can overwrite an agent's edits", "- **What:** The editor checks the disk only on focus."] }), { tab: "ISSUES.md" }),
+      "Markdown preview": () => shot(`<div class="pane focus">${head({ name: "docs/ISSUES.md", lang: "Markdown", md: "on" })}<div class="md"><h1>Known issues</h1>
+        <h3 style="margin:0 0 6px">1. Saving can overwrite an agent's edits</h3><ul style="margin:0;padding-left:18px"><li><b>What:</b> The editor checks the disk only on focus.</li></ul></div></div>`, { tab: "ISSUES.md" }),
+      "PDF": () => shot(`<div class="pane focus">${head({ name: "docs/spec.pdf", lang: "PDF" })}<div style="flex:1;background:#525659;display:grid;place-items:center">
+        <div style="width:230px;height:300px;background:#fff;border-radius:2px;padding:20px"><div class="skel" style="background:#ddd;width:60%;height:14px"></div>${'<div class="skel" style="background:#eee"></div>'.repeat(10)}</div></div></div>`, { tab: "spec.pdf" }),
+    },
+  },
+]);
+</script></body></html>

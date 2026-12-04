@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>nib · palette & dialogs</title><link rel="stylesheet" href="nib.css"></head>
+<body><script src="kit.js"></script><script>
+const { I, P, win, term, prompt } = Kit;
+const bg = (overlay) => win({ strip: { needs: 2 }, overlay, panes: term(`${prompt("~/dev/nib")}<span class="cur-b"></span>`, { focus: true }) });
+const pal = (q, rows) => `<div class="scrim"><div class="pal"><div class="in">${I.search}${q ? `<span>${q}</span><span class="cur-b" style="height:14px;width:1px"></span>` : '<span class="ph">Type a command, project or file…</span>'}</div>${rows}
+  <div class="foot"><span>↵ run</span><span>↑↓ move</span><span>esc close</span></div></div></div>`;
+const it = (label, keys = "", sel = false, ic = "") => `<div class="it ${sel ? "sel" : ""}">${ic}<span>${label}</span><span class="r">${keys}</span></div>`;
+const sw = (p) => `<span class="pav" style="background:${p.color};width:16px;height:16px;font-size:9.5px;border-radius:5px">${p.name[0].toUpperCase()}</span>`;
+
+Kit.page("Palette & dialogs", "The command palette now finds projects and files as well as commands. Dialogs only appear when something would be lost.", [
+  {
+    title: "Command palette (⌘K)",
+    why: "One box for everything. Opens instantly, no animation: it's the most-used surface in the app.",
+    states: {
+      "Default": () => bg(pal("", `<div class="sec">Projects</div>${P.slice(0, 3).map((p, i) => it(p.name, `⌘${i + 1}`, i === 0, sw(p))).join("")}
+        <div class="sec">Commands</div>${it("Split right", "⌘D")}${it("Open project…", "⌘O")}${it("Toggle broadcast", "⌘⇧B")}`)),
+      "Filtering": () => bg(pal("spl", `<div class="sec">Commands</div>${it("<mark>Spl</mark>it right", "⌘D", true)}${it("<mark>Spl</mark>it down", "⌘⇧D")}
+        <div class="sec">Files in nib</div>${it("docs/de<mark>s</mark>igns/<mark>pl</mark>ay.html", "", false, I.file)}`)),
+      "Files": () => bg(pal("edit", `<div class="sec">Files in nib</div>${it("src/<mark>edit</mark>or.ts", "M", true, I.file)}${it("docs/adr/0001-<mark>edit</mark>or.md", "", false, I.file)}
+        <div class="sec">Commands</div>${it("Save file (<mark>edit</mark>or)", "⌘S")}`)),
+      "No results": () => bg(pal("qqq", `<div class="empty" style="padding:22px"><div><h3 style="font-size:13px">Nothing matches "qqq"</h3><p style="margin:0">Searches commands, open projects and files in the current project.</p></div></div>`)),
+    },
+    spec: ["Files are searched only inside the active project (gitignored files excluded), so results stay short and fast."],
+  },
+  {
+    title: "Unsaved changes",
+    why: "Same modal for closing a pane, a tab, a project, or quitting. The default button is the safe one.",
+    states: {
+      "One file": () => bg(`<div class="scrim center"><div class="modal"><h3>Save changes to editor.ts?</h3><p>Your changes will be lost if you don't save them.</p>
+        <div class="acts"><button class="btn ghost danger">Don't save</button><span class="grow"></span><button class="btn">Cancel</button><button class="btn primary">Save ↵</button></div></div></div>`),
+      "Quit, several": () => bg(`<div class="scrim center"><div class="modal"><h3>Quit nib?</h3><p>3 files in 2 projects have unsaved changes.</p>
+        <ul><li>nib / src/editor.ts</li><li>nib / docs/ISSUES.md</li><li>api / internal/auth.go</li></ul>
+        <div class="acts"><button class="btn ghost danger">Discard all</button><span class="grow"></span><button class="btn">Cancel</button><button class="btn primary">Save all & quit</button></div></div></div>`),
+      "Quit, agents working": () => bg(`<div class="scrim center"><div class="modal"><h3>2 agents are still working</h3><p>Quitting stops them mid-task. Your layout is saved either way.</p>
+        <ul><li>api / claude · working 1:05</li><li>website / codex · working 0:12</li></ul>
+        <div class="acts"><button class="btn ghost">Always quit</button><span class="grow"></span><button class="btn">Cancel</button><button class="btn primary">Quit anyway</button></div></div></div>`),
+    },
+    spec: ["Modals fade + scale from 0.96 over 200ms (ease-out), and close in 150ms. They're occasional, so a little motion helps; they stay centred."],
+  },
+  {
+    title: "Toasts",
+    why: "Quiet confirmations, bottom-right, one at a time. Never for errors you must act on (those are banners in the pane).",
+    states: {
+      "Settings saved": () => bg(`<div class="toast"><span class="dot idle"></span><span>Settings applied</span></div>`),
+      "Settings invalid": () => bg(`<div class="toast"><span class="dot block"></span><span>settings.json has an error on line 14. Still using the last good settings.</span><button class="btn ghost">Open</button></div>`),
+      "Project reopened": () => bg(`<div class="toast"><span class="dot"></span><span>Closed "api"</span><button class="btn ghost">Undo ⌘⇧T</button></div>`),
+    },
+  },
+]);
+</script></body></html>

@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>nib · designs</title><link rel="stylesheet" href="nib.css">
+<style>
+  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 10px; margin-top: 18px; }
+  .tile { display: block; text-decoration: none; background: var(--card); border: 1px solid var(--border); border-radius: 10px; padding: 14px;
+    transition: transform 160ms var(--ease-out); }
+  .tile:active { transform: scale(.98); }
+  .tile b { display: block; font-size: 14px; margin-bottom: 4px; } .tile span { color: var(--fg-dim); font-size: 12.5px; line-height: 1.5; }
+  .rules { margin: 28px 0 0; padding-left: 18px; color: var(--fg-dim); font-size: 13px; line-height: 1.7; max-width: 80ch; }
+  .rules b { color: var(--fg); }
+</style></head>
+<body><script src="kit.js"></script><script>
+Kit.page("nib · designs", "Every screen and state for nib with multiple projects (option A: a project rail, each project holds its own tabs). Same stack as today. Each page has frames with state buttons above them; tap through them.", []);
+document.getElementById("screens").innerHTML = `<div class="grid">
+  ${[["workspace.html", "Workspace", "Main window, explorer, git, agents panel, splits, broadcast, collapsed rail, switching projects, tab states."],
+     ["projects-flow.html", "Projects", "First launch, ⌘O picker (recent, filter, path, no match), rail states, missing folder, closing, restore."],
+     ["terminal.html", "Terminal", "Running, starting, exited, exited with error, failed to start, find, clickable paths."],
+     ["editor.html", "Editor", "Clean, unsaved, reloaded, conflict with an agent, compare, save failed, CRLF, binary, too large, not UTF-8, Markdown, PDF."],
+     ["agents.html", "Agents", "Panel states, the four statuses, and how a blocked agent in another project reaches you."],
+     ["palette.html", "Palette & dialogs", "⌘K with projects and files, unsaved-changes and quit dialogs, toasts."],
+     ["settings.html", "Settings", "Appearance, Terminal (+ error), new Projects and Notifications sections, Profiles, Keybindings (+ conflict)."],
+     ["projects.html", "A vs B", "The original comparison of the two layouts."]]
+    .map(([h, t, d]) => `<a class="tile" href="${h}"><b>${t}</b><span>${d}</span></a>`).join("")}</div>
+  <ul class="rules">
+    <li><b>Colour budget:</b> grey chrome; colour only for the four agent statuses (red blocked, green idle, amber working, blue done) and the project avatars.</li>
+    <li><b>No motion on keyboard actions:</b> palette, rail, panels, tab and project switches are instant. Only modals (200ms) and toasts animate.</li>
+    <li><b>Errors live where they happen:</b> a banner in the pane that failed, not a global alert. Toasts are for confirmations only.</li>
+    <li><b>Never lose work silently:</b> every state where disk and buffer disagree, or a process would be killed, gets an explicit choice.</li>
+    <li><b>Single-project use looks like nib today:</b> the rail only appears once a second project is open.</li>
+  </ul>`;
+</script></body></html>

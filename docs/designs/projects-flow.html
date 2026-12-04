@@ -1,0 +1,102 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>nib · projects</title><link rel="stylesheet" href="nib.css"></head>
+<body><script src="kit.js"></script><script>
+const { P, I, win, term, prompt, frame, strip, rail, status } = Kit;
+
+const picker = (rows, q = "", foot = true) => `<div class="pal">
+  <div class="in">${I.folder}${q ? `<span>${q}</span><span class="cur-b" style="height:14px;width:1px"></span>` : '<span class="ph">Open project — type a name or a path…</span>'}<span class="grow"></span><span class="scope">⌘O</span></div>
+  ${rows}${foot ? '<div class="foot"><span>↵ open</span><span>⌘↵ open in new window</span><span>⇥ complete path</span><span>esc close</span></div>' : ""}</div>`;
+const it = (name, path, r = "", sel = false) => `<div class="it ${sel ? "sel" : ""}">${I.folder}<span>${name}</span><span class="r">${r || path}</span></div>`;
+const shell = (overlay, opts = {}) => win({ strip: { needs: 2 }, overlay, panes: term(`${prompt("~/dev/nib")}<span class="cur-b"></span>`, { focus: true }), ...opts });
+
+Kit.page("Projects", "How a project gets opened, shown, closed and restored. A project = a root folder + its own tabs and layout. Opening one that's already open just switches to it.", [
+  {
+    title: "First launch",
+    why: "No projects yet. nib must still work as a plain terminal immediately: the empty state never blocks typing.",
+    states: {
+      "Empty": () => frame(`<div class="strip"><div class="lights"><i></i><i></i><i></i></div><span class="grow"></span><button class="sbtn">${I.gear}</button></div>
+        <div class="body"><div class="empty"><div>
+          <div class="ic">${I.folder}</div><h3>Open a project</h3>
+          <p>A project is a folder with its own tabs, splits, explorer and git. You can have several open and jump between them with ⌘1–9.</p>
+          <div class="acts"><button class="btn primary">Open folder… <span class="kbd" style="color:#fff;opacity:.7">⌘O</span></button><button class="btn">Just a terminal</button></div>
+          <div style="margin-top:22px;text-align:left;width:340px">
+            <div class="grp" style="padding-left:2px">Git repos found in ~/dev</div>
+            ${it("nib", "~/dev/nib", "main")}${it("api", "~/dev/api", "feat/auth")}${it("website", "~/dev/website", "main")}
+          </div></div></div></div>`),
+      "Just a terminal": () => win({ rail: false, strip: { tabs: [{ t: "zsh" }] }, status: { project: { name: "no project", color: "var(--faint)", root: "~" }, agents: false },
+        panes: term(`${prompt("~")}<span class="cur-b"></span>`, { focus: true }) }),
+    },
+    spec: [
+      "\"Just a terminal\" = an implicit <i>Home</i> project rooted at <code>~</code>. The rail stays hidden until a second project exists, so single-project use looks exactly like nib today.",
+      "Repo suggestions: one shallow scan (depth 2) of folders listed in Settings → Projects, run once in the background. No spinner; the list just fills in.",
+    ],
+  },
+  {
+    title: "Open project picker (⌘O)",
+    why: "Keyboard-first and instant. No open/close animation: you'll use it many times a day.",
+    states: {
+      "Recent": () => shell(`<div class="scrim">${picker(`<div class="sec">Recent</div>
+        ${it("api", "~/dev/api", "open · ⌘2", true)}${it("website", "~/dev/website", "open · ⌘3")}${it("infra", "~/work/infra", "2 days ago")}
+        <div class="sec">Found in ~/dev</div>${it("blog", "~/dev/blog")}${it("scratch", "~/dev/scratch")}
+        <div class="it">${I.folder}<span>Browse…</span><span class="r">Finder dialog</span></div>`)}</div>`),
+      "Filtering": () => shell(`<div class="scrim">${picker(`<div class="sec">Matches</div>
+        ${it("<mark>inf</mark>ra", "~/work/infra", "2 days ago", true)}${it("<mark>inf</mark>ra-modules", "~/work/infra-modules")}`, "inf")}</div>`),
+      "Typing a path": () => shell(`<div class="scrim">${picker(`<div class="sec">Folders</div>
+        ${it("~/work/<mark>cl</mark>ient-a", "", "git · main", true)}${it("~/work/<mark>cl</mark>i-tools", "", "no git")}`, "~/work/cl")}</div>`),
+      "No match": () => shell(`<div class="scrim">${picker(`<div class="empty" style="padding:22px"><div><h3 style="font-size:13px">No project matches "zzz"</h3>
+        <p style="margin-bottom:0">Type a path (starts with <code>/</code> or <code>~</code>) to open any folder, or pick <b>Browse…</b>.</p></div></div>`, "zzz")}</div>`),
+      "Not a folder": () => shell(`<div class="scrim">${picker(`<div class="it sel" style="color:var(--block)">${I.warn}<span>~/dev/nib/README.md is a file, not a folder</span><span class="r">open its folder? ↵</span></div>`, "~/dev/nib/README.md")}</div>`),
+    },
+    spec: [
+      "Already-open projects sort first and say <code>open · ⌘2</code>; picking one switches instead of opening a duplicate.",
+      "A new project opens with one terminal tab at its root. Its colour is picked from a fixed 8-colour palette, the next unused one.",
+    ],
+  },
+  {
+    title: "Rail item states",
+    why: "The rail is how you notice another project needs you without switching to it.",
+    states: {
+      "Statuses": () => frame(`${strip({ needs: 2 })}<div class="body">${rail()}<div class="empty"><div style="text-align:left;max-width:420px">
+        <h3>What the rail tells you</h3><p style="margin:0">
+        <b class="c">nib</b> red dot: an agent is blocked on a prompt (pulses gently; static with reduced motion).<br>
+        <b class="c">api</b> amber: something is working.<br>
+        <b class="c">website</b> green: an agent finished its turn.<br>
+        <b class="c">dotfiles</b> no dot: nothing to report.</p></div></div></div>`, "short"),
+      "Context menu": () => frame(`${strip()}<div class="body">${rail()}<div style="position:relative;flex:1">
+        <div class="pal" style="position:absolute;left:-60px;top:62px;width:230px;font-size:12.5px">
+          <div class="it sel">Rename…</div><div class="it">Change colour<span class="r">● ● ● ●</span></div><div class="it">Reveal in Finder</div>
+          <div class="it">Copy path</div><div class="it">Move up / down<span class="r">⌥↑ ⌥↓</span></div>
+          <div class="it" style="color:var(--block)">Close project<span class="r">⌘⇧W</span></div></div></div></div>`, "short"),
+      "Folder missing": () => frame(`${strip({ project: { ...P[3], tabs: [{ t: "zsh" }] } })}<div class="body">${rail({ active: 3, projects: P.map((p, i) => i === 3 ? { ...p, missing: true, st: undefined } : p) })}
+        <div class="empty"><div><div class="ic" style="color:var(--block)">${I.warn}</div><h3>~/.dotfiles doesn't exist any more</h3>
+        <p>It was moved, renamed or is on a drive that isn't mounted. Your tabs and layout are kept.</p>
+        <div class="acts"><button class="btn primary">Locate folder…</button><button class="btn">Open in home instead</button><button class="btn ghost danger">Remove project</button></div></div></div></div>`, "short"),
+    },
+  },
+  {
+    title: "Closing a project",
+    why: "Only ask when something would actually be lost. A project with idle shells closes straight away.",
+    states: {
+      "Running processes": () => shell(`<div class="scrim center"><div class="modal"><h3>Close "api"?</h3>
+        <p>These are still running and will be stopped:</p><ul><li>server · go run ./cmd/server</li><li>claude · working (1:05)</li></ul>
+        <div class="acts"><button class="btn ghost">Don't ask for idle shells</button><span class="grow"></span><button class="btn">Cancel</button><button class="btn primary">Close project</button></div></div></div>`),
+      "Unsaved files": () => shell(`<div class="scrim center"><div class="modal"><h3>Save changes in "nib"?</h3>
+        <p>2 files have unsaved changes.</p><ul><li>src/editor.ts</li><li>docs/ISSUES.md</li></ul>
+        <div class="acts"><button class="btn ghost danger">Discard</button><span class="grow"></span><button class="btn">Cancel</button><button class="btn primary">Save all & close</button></div></div></div>`),
+      "Last project": () => frame(`<div class="strip"><div class="lights"><i></i><i></i><i></i></div><span class="grow"></span></div><div class="body"><div class="empty"><div>
+        <div class="ic">${I.folder}</div><h3>No open projects</h3><p>Closing the last project returns here instead of quitting.</p>
+        <div class="acts"><button class="btn primary">Open folder… ⌘O</button><button class="btn">Reopen "api" ⌘⇧T</button></div></div></div></div>`, "short"),
+    },
+  },
+  {
+    title: "Restore on launch",
+    why: "Projects, tabs, splits, cwds and tab names come back. Shells are new processes, so the scrollback doesn't.",
+    states: {
+      "Restored": () => win({ strip: {}, panes: term(`${prompt("~/dev/nib")}<span class="cur-b"></span>`, { focus: true }) + term(`${prompt("~/dev/nib/src-tauri")}`) }),
+      "Restore problem": () => win({ strip: {}, panes: term(`${prompt("~/dev/nib")}<span class="cur-b"></span>`, { focus: true }),
+        overlay: `<div class="toast"><span class="dot work"></span><span>Profile "ssh prod" no longer exists. That tab opened your default shell.</span><button class="btn ghost">Settings</button></div>` }),
+    },
+  },
+]);
+</script></body></html>
