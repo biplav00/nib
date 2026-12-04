@@ -35,7 +35,8 @@ pub fn save_state(app: AppHandle, state: Value) {
         let _ = fs::create_dir_all(dir);
     }
     if let Ok(text) = serde_json::to_string_pretty(&state) {
-        let _ = fs::write(&path, text);
+        // Atomic: a torn write would parse as null on next launch and lose every tab.
+        let _ = crate::fs::write_atomic(&path, text.as_bytes());
     }
 }
 

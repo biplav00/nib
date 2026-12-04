@@ -1,0 +1,244 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>nib · multi-project designs</title>
+<style>
+  /* Real nib tokens (default Dark theme) — same as mocks/header.html */
+  :root {
+    --bg: #1e1e1e; --bar: #252526; --border: #333; --fg: #cccccc;
+    --fg-dim: #8a8a8a; --accent: #0e639c;
+    --faint: color-mix(in srgb, var(--fg-dim) 58%, var(--bg));
+    --hover: color-mix(in srgb, var(--fg) 6%, transparent);
+    --card: color-mix(in srgb, var(--fg) 4%, var(--bar));
+    --muted: color-mix(in srgb, var(--fg) 9%, var(--bg));
+    --work: #d7a53c; --idle: #5bb96a; --block: #e5574b; --done: #5b8fb9;
+    --sans: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    --mono: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, monospace;
+  }
+  :root[data-theme="light"] {
+    --bg: #ffffff; --bar: #f3f3f3; --border: #d4d4d4; --fg: #333333; --fg-dim: #767676;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: #0d0d10; color: var(--fg); font-family: var(--sans); padding: 28px 16px 80px; }
+  :root[data-theme="light"] body { background: #e6e6e9; }
+  .page { max-width: 1100px; margin: 0 auto; }
+  .top { display: flex; align-items: baseline; gap: 12px; flex-wrap: wrap; }
+  h1 { font-size: 20px; margin: 0; }
+  .sub { color: var(--fg-dim); font-size: 13px; line-height: 1.5; margin: 6px 0 0; max-width: 70ch; }
+  .themebtn { margin-left: auto; font: inherit; font-size: 12px; color: var(--fg-dim); background: var(--card);
+    border: 1px solid var(--border); border-radius: 999px; padding: 6px 12px; cursor: pointer; }
+
+  .concept { margin-top: 40px; }
+  .meta { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; margin-bottom: 8px; }
+  .tag { font: 600 10.5px/1 var(--mono); letter-spacing: .06em; text-transform: uppercase; color: var(--bg);
+    background: var(--fg-dim); padding: 4px 7px; border-radius: 5px; }
+  .tag.rec { background: var(--idle); }
+  .name { font-size: 15px; font-weight: 600; }
+  .note { font-size: 12.5px; color: var(--fg-dim); line-height: 1.5; margin: 0 0 12px; max-width: 75ch; }
+  .hint { font-size: 11.5px; color: var(--fg-dim); margin: 0 0 6px; }
+
+  /* Desktop-sized frame; on a phone it scrolls sideways instead of squashing. */
+  .scroll { overflow-x: auto; -webkit-overflow-scrolling: touch; border-radius: 12px; }
+  .frame { min-width: 900px; height: 460px; display: flex; flex-direction: column; background: var(--bg);
+    border-radius: 12px; overflow: hidden; box-shadow: 0 20px 50px -24px rgba(0,0,0,.7), 0 0 0 1px var(--border);
+    font-size: 12px; }
+
+  .bar { display: flex; align-items: center; gap: 3px; height: 38px; padding: 0 8px 0 76px; flex: none;
+    background: var(--bar); border-bottom: 1px solid var(--border); position: relative; }
+  .lights { position: absolute; left: 12px; top: 13px; display: flex; gap: 7px; }
+  .lights i { width: 12px; height: 12px; border-radius: 50%; background: #ff5f57; }
+  .lights i:nth-child(2) { background: #febc2e; } .lights i:nth-child(3) { background: #28c840; }
+  .tab { display: flex; align-items: center; gap: 7px; height: 28px; padding: 0 12px; border-radius: 6px;
+    color: var(--fg-dim); cursor: pointer; white-space: nowrap; border: none; background: none; font: inherit; }
+  .tab:hover { background: var(--hover); }
+  .tab.active { background: var(--muted); color: var(--fg); }
+  .tab .root { font: 11px var(--mono); color: var(--faint); }
+  .plus { color: var(--fg-dim); padding: 0 10px; cursor: pointer; }
+  .dot { width: 6px; height: 6px; border-radius: 50%; flex: none; background: var(--faint); }
+  .dot.work { background: var(--work); } .dot.idle { background: var(--idle); } .dot.block { background: var(--block); }
+
+  .main { flex: 1; display: flex; min-height: 0; }
+  .rail { width: 190px; flex: none; background: var(--bar); border-right: 1px solid var(--border);
+    padding: 10px 8px; display: flex; flex-direction: column; gap: 2px; }
+  .rail h4, .side h4 { font: 600 10.5px var(--sans); letter-spacing: .07em; text-transform: uppercase;
+    color: var(--faint); margin: 4px 6px 6px; }
+  .proj { display: flex; align-items: center; gap: 8px; padding: 7px 8px; border-radius: 6px; cursor: pointer;
+    color: var(--fg-dim); border: none; background: none; font: inherit; text-align: left; width: 100%; }
+  .proj:hover { background: var(--hover); }
+  .proj.active { background: var(--muted); color: var(--fg); }
+  .proj .badge { width: 22px; height: 22px; border-radius: 6px; display: grid; place-items: center;
+    font: 600 11px var(--sans); color: #fff; flex: none; }
+  .proj .sub2 { display: block; font: 10.5px var(--mono); color: var(--faint); }
+  .proj .count { margin-left: auto; font-size: 10.5px; color: var(--faint); }
+  .rail .open { margin-top: auto; color: var(--fg-dim); padding: 7px 8px; border: 1px dashed var(--border);
+    border-radius: 6px; text-align: center; cursor: pointer; }
+
+  .side { width: 210px; flex: none; border-right: 1px solid var(--border); padding: 10px 8px; font: 11.5px/1.9 var(--mono);
+    color: var(--fg-dim); overflow: hidden; }
+  .side .m { color: var(--work); } .side .u { color: var(--idle); }
+  .panes { flex: 1; display: flex; min-width: 0; }
+  .pane { flex: 1; padding: 12px 14px; font: 12px/1.7 var(--mono); color: var(--fg-dim); overflow: hidden; }
+  .pane + .pane { border-left: 1px solid var(--border); }
+  .pane .p { color: var(--idle); } .pane .c { color: var(--fg); }
+
+  .status { height: 24px; flex: none; display: flex; align-items: center; gap: 14px; padding: 0 10px;
+    background: var(--bar); border-top: 1px solid var(--border); color: var(--fg-dim); font-size: 11px; }
+  .status .r { margin-left: auto; }
+
+  /* palette overlay for the "open project" flow */
+  .pal { margin: 18px auto 0; max-width: 520px; background: var(--bar); border: 1px solid var(--border);
+    border-radius: 10px; box-shadow: 0 20px 50px -20px rgba(0,0,0,.7); overflow: hidden; font-size: 13px; }
+  .pal input { width: 100%; background: none; border: none; border-bottom: 1px solid var(--border); color: var(--fg);
+    font: inherit; padding: 12px 14px; outline: none; }
+  .pal .row { display: flex; gap: 10px; padding: 8px 14px; color: var(--fg-dim); }
+  .pal .row.sel { background: var(--muted); color: var(--fg); }
+  .pal .row span:last-child { margin-left: auto; font: 11px var(--mono); color: var(--faint); }
+
+  table { border-collapse: collapse; width: 100%; font-size: 12.5px; margin-top: 10px; }
+  th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--border); vertical-align: top; }
+  th { color: var(--fg-dim); font-weight: 600; }
+  .tbl { overflow-x: auto; }
+</style>
+</head>
+<body>
+<div class="page">
+  <div class="top">
+    <h1>nib · multiple projects</h1>
+    <button class="themebtn" onclick="document.documentElement.dataset.theme = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark'">Toggle theme</button>
+  </div>
+  <p class="sub">Two ways to open several projects at once. Both keep the current stack (Tauri + Solid + xterm.js):
+    this is a data-model change, a new "project" layer, not a rewrite. The mockups are clickable, and on a phone
+    you can swipe them sideways.</p>
+
+  <!-- ===================== A ===================== -->
+  <section class="concept">
+    <div class="meta"><span class="tag rec">A · recommended</span><span class="name">Projects hold tabs</span></div>
+    <p class="note">A project rail on the left. Each project has its own root folder, tabs, splits, explorer,
+      git and agents. Switching projects swaps the whole tab bar, and the terminals keep running in the background.
+      The rail dots show which project has an agent waiting on you.</p>
+    <p class="hint">Tap a project in the rail.</p>
+    <div class="scroll"><div class="frame">
+      <div class="bar"><div class="lights"><i></i><i></i><i></i></div><div id="a-tabs" style="display:flex;gap:3px"></div><span class="plus">+</span></div>
+      <div class="main">
+        <div class="rail">
+          <h4>Projects</h4>
+          <div id="a-rail"></div>
+          <div class="open">+ Open project…  ⌘O</div>
+        </div>
+        <div class="side" id="a-side"></div>
+        <div class="panes" id="a-panes"></div>
+      </div>
+      <div class="status" id="a-status"></div>
+    </div></div>
+  </section>
+
+  <!-- ===================== B ===================== -->
+  <section class="concept">
+    <div class="meta"><span class="tag">B</span><span class="name">Each tab is a project</span></div>
+    <p class="note">The smallest change. The tab bar stays, but each tab is pinned to a project root: the explorer and
+      git stay on that root even after you <code>cd</code> elsewhere, and new splits start there. There's no second
+      level, so you can't have several tabs inside one project (use splits instead).</p>
+    <p class="hint">Tap a tab.</p>
+    <div class="scroll"><div class="frame">
+      <div class="bar"><div class="lights"><i></i><i></i><i></i></div><div id="b-tabs" style="display:flex;gap:3px"></div><span class="plus">+</span></div>
+      <div class="main">
+        <div class="side" id="b-side"></div>
+        <div class="panes" id="b-panes"></div>
+      </div>
+      <div class="status" id="b-status"></div>
+    </div></div>
+  </section>
+
+  <!-- ===================== open flow ===================== -->
+  <section class="concept">
+    <div class="meta"><span class="tag">Both</span><span class="name">Opening a project</span></div>
+    <p class="note">⌘O (or "Open project…" in ⌘K) opens a picker of recent projects and git repos under your usual
+      folders, plus "Browse…" for a native folder dialog. Opening a project that is already open just switches to it.
+      Open projects and their layouts are restored on launch, like tabs are today.</p>
+    <div class="pal">
+      <input value="ap" readonly />
+      <div class="row sel"><span>api</span><span>~/dev/api</span></div>
+      <div class="row"><span>apple-pay-demo</span><span>~/dev/scratch/apple-pay-demo</span></div>
+      <div class="row"><span>Browse…</span><span>folder dialog</span></div>
+    </div>
+  </section>
+
+  <!-- ===================== compare ===================== -->
+  <section class="concept">
+    <div class="meta"><span class="name">Trade-offs</span></div>
+    <div class="tbl"><table>
+      <tr><th></th><th>A · Projects hold tabs</th><th>B · Tab is a project</th></tr>
+      <tr><td>Several tabs per project</td><td>Yes</td><td>No, splits only</td></tr>
+      <tr><td>See every project's agents at once</td><td>Yes, rail dots + agents panel</td><td>Yes, tab dots (as today)</td></tr>
+      <tr><td>Screen space</td><td>Rail costs ~190px (collapsible to icons)</td><td>None extra</td></tr>
+      <tr><td>Work in nib</td><td>New <code>Project</code> layer above <code>Tab</code>; persistence v3; rail UI; ⌘O picker</td><td>A <code>root</code> field on <code>Tab</code>; explorer/git read it; ⌘O picker</td></tr>
+      <tr><td>Rough size</td><td>~1–2 weeks part-time</td><td>~2–3 days</td></tr>
+      <tr><td>Stack change needed</td><td>No</td><td>No</td></tr>
+    </table></div>
+    <p class="note" style="margin-top:12px">Suggested order: fix issues 1–3 and split <code>App.tsx</code> (issue 10) first,
+      because the project layer lands in exactly that file. B can later grow into A by adding the rail.</p>
+  </section>
+</div>
+
+<script>
+  // Fake data shared by both mockups.
+  const P = [
+    { name: "nib", root: "~/dev/nib", color: "#0e639c", branch: "main ↑1",
+      tabs: [{ t: "zsh", s: "work" }, { t: "claude", s: "block" }, { t: "App.tsx" }],
+      files: [["src/", ""], ["  App.tsx", "m"], ["  editor.ts", "m"], ["src-tauri/", ""], ["docs/", ""], ["  ISSUES.md", "u"]],
+      panes: [["~/dev/nib", "pnpm tauri dev", "  VITE ready in 412 ms"], ["~/dev/nib", "claude", "  ⏺ Edit src/editor.ts — Do you want to proceed? (y/n)"]] },
+    { name: "api", root: "~/dev/api", color: "#5b8a3c", branch: "feat/auth",
+      tabs: [{ t: "server", s: "work" }, { t: "psql" }],
+      files: [["cmd/", ""], ["internal/", ""], ["  auth.go", "m"], ["go.mod", ""]],
+      panes: [["~/dev/api", "go run ./cmd/server", "  listening on :8080"]] },
+    { name: "website", root: "~/dev/website", color: "#a0522d", branch: "main",
+      tabs: [{ t: "zsh", s: "idle" }],
+      files: [["app/", ""], ["public/", ""], ["package.json", ""]],
+      panes: [["~/dev/website", "codex", "  ✓ Done. Your move."]] },
+  ];
+
+  const tabsHTML = (p, activeIdx, withRoot) => p.tabs.map((x, i) =>
+    `<button class="tab ${i === activeIdx ? "active" : ""}">${x.s ? `<span class="dot ${x.s}"></span>` : ""}${x.t}${withRoot ? ` <span class="root">${p.root}</span>` : ""}</button>`).join("");
+  const sideHTML = (p) => `<h4>${p.name}</h4>` + p.files.map(([f, k]) =>
+    `<div class="${k}">${f.replace(/ /g, "&nbsp;")}${k ? ` ${k.toUpperCase()}` : ""}</div>`).join("");
+  const panesHTML = (p) => p.panes.map(([cwd, cmd, out]) =>
+    `<div class="pane"><span class="p">${cwd} ❯</span> <span class="c">${cmd}</span><br>${out}</div>`).join("");
+  const worst = (p) => p.tabs.find((t) => t.s === "block") ? "block" : p.tabs.find((t) => t.s === "idle") ? "idle" : p.tabs.find((t) => t.s === "work") ? "work" : "";
+  const statusHTML = (p) => `<span>⎇ ${p.branch}</span><span>${p.root}</span><span class="r">${P.filter((q) => ["block", "idle"].includes(worst(q))).length} agents need you</span>`;
+
+  // A: rail of projects; the tab bar shows the active project's tabs.
+  let a = 0;
+  const renderA = () => {
+    const p = P[a];
+    document.getElementById("a-rail").innerHTML = P.map((q, i) =>
+      `<button class="proj ${i === a ? "active" : ""}" data-i="${i}"><span class="badge" style="background:${q.color}">${q.name[0].toUpperCase()}</span>
+        <span>${q.name}<span class="sub2">${q.root}</span></span><span class="count">${worst(q) ? `<span class="dot ${worst(q)}"></span>` : q.tabs.length}</span></button>`).join("");
+    document.getElementById("a-tabs").innerHTML = tabsHTML(p, 0, false);
+    document.getElementById("a-side").innerHTML = sideHTML(p);
+    document.getElementById("a-panes").innerHTML = panesHTML(p);
+    document.getElementById("a-status").innerHTML = statusHTML(p);
+  };
+  document.getElementById("a-rail").addEventListener("click", (e) => {
+    const b = e.target.closest(".proj"); if (b) { a = +b.dataset.i; renderA(); }
+  });
+
+  // B: one tab per project, root shown in the tab.
+  let b = 0;
+  const renderB = () => {
+    const p = P[b];
+    document.getElementById("b-tabs").innerHTML = P.map((q, i) =>
+      `<button class="tab ${i === b ? "active" : ""}" data-i="${i}">${worst(q) ? `<span class="dot ${worst(q)}"></span>` : ""}${q.name} <span class="root">${q.root}</span></button>`).join("");
+    document.getElementById("b-side").innerHTML = sideHTML(p);
+    document.getElementById("b-panes").innerHTML = panesHTML(p);
+    document.getElementById("b-status").innerHTML = statusHTML(p);
+  };
+  document.getElementById("b-tabs").addEventListener("click", (e) => {
+    const t = e.target.closest(".tab"); if (t) { b = +t.dataset.i; renderB(); }
+  });
+
+  renderA(); renderB();
+</script>
+</body>
+</html>

@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>nib · workspace</title><link rel="stylesheet" href="nib.css"></head>
+<body><script src="kit.js"></script><script>
+const { P, win, term, prompt, explorer, agentsPanel, strip } = Kit;
+
+const nibPanes = (o = {}) =>
+  term(`${prompt("~/dev/nib", "pnpm tauri dev")}
+  <span style="color:var(--fg-dim)">VITE v6.0.3  ready in 412 ms</span>
+  ➜  Local:   http://localhost:1420/
+  <span class="w">Compiling nib v0.1.4</span> (src-tauri)
+${prompt("~/dev/nib")}<span class="cur-b"></span>`, { focus: o.focus !== false }) +
+  term(`<span style="color:var(--fg)">⏺ Update(src/editor.ts)</span>
+  ⎿ Updated src/editor.ts with 6 additions
+<span style="color:var(--fg)">╭───────────────────────────────────────╮</span>
+<span style="color:var(--fg)">│</span> Do you want to make this edit?       <span style="color:var(--fg)">│</span>
+<span style="color:var(--fg)">│</span> <span class="c">❯ 1. Yes</span>                             <span style="color:var(--fg)">│</span>
+<span style="color:var(--fg)">│</span>   2. No, and tell Claude what to do   <span style="color:var(--fg)">│</span>
+<span style="color:var(--fg)">╰───────────────────────────────────────╯</span>`);
+
+Kit.page("Workspace", "The main window with the new project layer (option A). Left to right: project rail, optional explorer, panes, optional agents panel. The tab bar always shows the tabs of the active project only.", [
+  {
+    title: "Main window",
+    why: "Tap through the states. Everything nib has today stays; the rail is the only new region, and it collapses to icons when you want the space back.",
+    states: {
+      "Default": () => win({ strip: { needs: 2 }, panes: nibPanes() }),
+      "Explorer": () => win({ strip: { explorer: true, needs: 2 }, left: explorer(), panes: nibPanes() }),
+      "Git changes": () => win({ strip: { explorer: true, needs: 2 }, left: explorer({ git: true }), panes: nibPanes() }),
+      "Agents panel": () => win({ strip: { agents: true }, panes: nibPanes(), right: agentsPanel() }),
+      "Split down": () => win({ strip: { needs: 2 }, col: true, panes: nibPanes() }),
+      "Broadcast on": () => win({ strip: { needs: 2 }, status: { broadcast: true }, panes: nibPanes().replaceAll('class="pane ', 'style="box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--block) 55%,transparent)" class="pane ') }),
+      "Rail as icons": () => win({ strip: { needs: 2, explorer: true }, railOpts: { mini: true }, left: explorer(), panes: nibPanes() }),
+      "Focus (all hidden)": () => win({ strip: { needs: 2 }, rail: false, panes: nibPanes() }),
+    },
+    spec: [
+      "Every sidebar collapses. Rail: ⌘\\ cycles full (200px) → icons (48px) → hidden. Explorer/Git: ⌘E. Agents: ⌘B. ⌘. hides all three at once (focus mode) and brings the same set back. What's open is remembered per project.",
+      "When the rail is hidden, the active project's name and colour stay in the status bar, and the strip badge still counts agents that need you.",
+      "Project avatar = first letter on the project colour; the dot on the avatar is the most urgent agent status inside that project.",
+      "Explorer and Git are scoped to the <b>project root</b>, not the focused pane's cwd, so they no longer jump around when you <code>cd</code>. A pane that has wandered outside the project shows its own path in the status bar.",
+      "Broadcast: every pane in the tab gets a thin red edge plus the red status pill, so you can't forget it's on. Still scoped to the current tab.",
+      "No animation on rail or panel toggles: they're keyboard actions you'll do hundreds of times a day.",
+    ],
+  },
+  {
+    title: "Switching projects",
+    why: "⌘1–9 or a click on the rail swaps the tab bar, panes, explorer, git and status bar in one frame. Terminals in other projects keep running; nothing is torn down.",
+    states: {
+      "nib": () => win({ strip: { needs: 2, explorer: true }, left: explorer(), panes: nibPanes() }),
+      "api": () => win({
+        strip: { project: P[1], needs: 2, explorer: true }, railOpts: { active: 1 }, status: { project: P[1] },
+        left: explorer({ project: P[1], body: `<div class="side-h">api</div><div class="tree">
+          <div class="row">${Kit.I.chevd}${Kit.I.folder} cmd</div><div class="row">${Kit.I.chevd}${Kit.I.folder} internal</div>
+          <div class="row mod"><span class="ind"></span><span class="ind"></span>${Kit.I.file} auth.go<span class="g m">M</span></div>
+          <div class="row"><span class="ind"></span>${Kit.I.file} go.mod</div></div>` }),
+        panes: term(`${prompt("~/dev/api", "go run ./cmd/server")}
+time=14:31:02 level=INFO msg="listening" addr=:8080
+time=14:31:40 level=INFO msg="GET /health" status=200 dur=1.2ms
+<span class="w">time=14:32:05 level=WARN msg="token expired" user=42</span>`, { focus: true }),
+      }),
+      "website": () => win({
+        strip: { project: P[2], needs: 2 }, railOpts: { active: 2 }, status: { project: P[2] },
+        panes: term(`${prompt("~/dev/website", "codex")}
+<span style="color:var(--fg)">• Updated app/page.tsx and app/layout.tsx</span>
+<span style="color:var(--fg)">• Ran pnpm build — ✓ compiled successfully</span>
+
+<span class="c">✓ Done. Anything else?</span>
+› <span class="cur-b"></span>`, { focus: true }),
+      }),
+    },
+    spec: [
+      "The window title becomes <code>nib — api</code> so Mission Control / ⌘` show which project is which.",
+      "The agents panel and the strip badge stay global: a blocked agent in <i>website</i> still shows while you work in <i>nib</i>.",
+    ],
+  },
+  {
+    title: "Tab states",
+    why: "Every state a single tab can be in. Status dots use the four semantic colours only; nothing else in the chrome is coloured.",
+    states: {
+      "All states": () => Kit.frame(strip({ tabs: [
+        { t: "zsh" }, { t: "claude", s: "block" }, { t: "codex", s: "idle" }, { t: "server", s: "work" }, { t: "aider", s: "done" },
+        { t: "editor.ts", dirty: true }, { t: "release notes", edit: true } ], active: 0, needs: 2 }) +
+        `<div class="term" style="white-space:normal;line-height:1.9">
+        <b class="c">zsh</b> active ·
+        <b class="c">claude</b> red pulsing dot = blocked on a prompt ·
+        <b class="c">codex</b> green = idle, your move ·
+        <b class="c">server</b> amber = working ·
+        <b class="c">aider</b> blue = just exited (fades after 5s) ·
+        <b class="c">editor.ts</b> grey dot instead of × = unsaved ·
+        last one is being renamed (double-click).</div>`, "short"),
+      "Overflow": () => Kit.frame(strip({ tabs: Array.from({ length: 11 }, (_, i) => ({ t: ["zsh", "server", "psql", "logs", "claude", "tests", "build", "redis", "ssh prod", "worker", "docs"][i], s: i === 4 ? "block" : undefined })), active: 5 }) +
+        `<div class="term" style="white-space:normal">Too many tabs: the strip scrolls sideways, keeps the active tab in view, and fades the edges. A tab with a blocked agent that is scrolled out of view lights the fade on that side red.</div>`, "short"),
+    },
+  },
+]);
+</script></body></html>

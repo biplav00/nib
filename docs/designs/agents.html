@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>nib · agents</title><link rel="stylesheet" href="nib.css"></head>
+<body><script src="kit.js"></script><script>
+const { P, AG, win, term, prompt, agentsPanel, frame, strip, rail, agentRow } = Kit;
+const base = (right, o = {}) => win({ strip: { agents: !o.closed, needs: o.needs }, right, panes: term(`${prompt("~/dev/nib")}<span class="cur-b"></span>`, { focus: true }) });
+
+Kit.page("Agents", "The agents panel watches every pane in every project. Four statuses, four colours: the app's entire colour budget.", [
+  {
+    title: "Agents panel (⌘B)",
+    why: "Grouped by what you need to do, not by project. Each row says which project and tab it lives in; a click jumps there, switching project if needed.",
+    states: {
+      "Mixed": () => base(agentsPanel()),
+      "All working": () => base(agentsPanel({ list: AG.filter((a) => a.s === "work") })),
+      "Empty": () => base(agentsPanel({ list: [] })),
+      "Panel closed": () => base("", { closed: true, needs: 2 }),
+    },
+    spec: [
+      "Needs you = blocked (red, waiting on a y/n) + idle (green, finished its turn). Their count is the red badge on the panel button when the panel is closed.",
+      "Rows keep the time in the current status (<code>0:42</code>), so you can see who has waited longest.",
+      "Done rows fade to 55% and drop after 5s, matching today's behaviour.",
+    ],
+  },
+  {
+    title: "Status legend",
+    why: "What each status means and what nib shows for it, everywhere it appears.",
+    states: {
+      "Legend": () => frame(`<div style="padding:18px 22px;font-size:12.5px;line-height:1.6">
+        <table style="border-collapse:collapse;width:100%">
+        <tr style="color:var(--fg-dim)"><th style="text-align:left;padding:6px">Status</th><th style="text-align:left">Means</th><th style="text-align:left">Tab</th><th style="text-align:left">Rail</th><th style="text-align:left">Badge</th></tr>
+        ${[["block", "Blocked", "A confirmation prompt is on screen", "pulsing red dot", "red dot", "counts"],
+           ["idle", "Idle", "Quiet and claims nothing: your move", "green dot", "green dot", "counts"],
+           ["work", "Working", "Spinner, \"esc to interrupt\", or recent output", "amber dot", "amber dot", "—"],
+           ["done", "Done", "The agent process just exited", "blue dot, 5s", "—", "—"]]
+          .map(([c, n, m, t, r, b]) => `<tr style="border-top:1px solid var(--border)"><td style="padding:8px 6px"><span style="display:inline-flex;gap:7px;align-items:center"><span class="dot ${c}"></span>${n}</span></td><td>${m}</td><td>${t}</td><td>${r}</td><td>${b}</td></tr>`).join("")}
+        </table></div>`, "short"),
+    },
+  },
+  {
+    title: "How a blocked agent reaches you",
+    why: "You're working in api. An agent in nib hits a prompt. Three places light up, from most to least local.",
+    states: {
+      "From another project": () => frame(`${strip({ project: P[1], needs: 1 })}<div class="body">${rail({ active: 1 })}
+        <div class="pane focus"><div class="term">${prompt("~/dev/api", "go test ./...")}\nok  	api/internal/auth	0.412s</div></div></div>
+        <div class="toast" style="bottom:14px"><span class="dot block"></span><span><b>claude</b> in nib is waiting for you</span><button class="btn primary">Go ⌘J</button></div>`, "short"),
+    },
+    spec: [
+      "1) the nib avatar on the rail gets a red dot; 2) the panel button badge counts it; 3) a toast appears once per prompt (never repeats, auto-hides after 6s).",
+      "⌘J = jump to the agent that has been waiting longest. If nib is in the background, a macOS notification does the same job (opt-in in Settings).",
+    ],
+  },
+]);
+</script></body></html>

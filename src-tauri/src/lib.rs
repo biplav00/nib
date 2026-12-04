@@ -48,6 +48,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             pty::create_session,
             pty::write_pty,
+            pty::write_pty_bytes,
             pty::ack_pty,
             pty::resize_pty,
             pty::close_session,

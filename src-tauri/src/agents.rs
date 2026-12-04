@@ -1,7 +1,7 @@
 //! Agent detection: which sessions are running a recognized AI-agent CLI, surfaced to the
 //! UI as one consolidated list (the herdr-style "agents panel"). We own every PTY, so this
 //! is pure observation — read each session's foreground process name, match a table, and
-//! emit `agents-changed` whenever the set changes. Status heuristics come in a later slice.
+//! emit `agents-changed` whenever the set changes, with a working/idle/blocked/done status.
 
 use std::collections::HashMap;
 use std::thread;

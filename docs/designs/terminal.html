@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>nib · terminal</title><link rel="stylesheet" href="nib.css"></head>
+<body><script src="kit.js"></script><script>
+const { I, win, term, prompt } = Kit;
+const LOG = `${prompt("~/dev/nib", "cargo test")}
+   Compiling nib v0.1.4 (/Users/me/dev/nib/src-tauri)
+    Finished test profile in 4.21s
+     Running unittests src/lib.rs
+running 38 tests
+test fs::tests::save_preserves_file_mode ... ok
+test git::tests::file_diff_marks_changed_lines_in_a_real_repo ... ok
+test pty::tests::take_batch_clamps_to_size_cap ... ok
+test result: ok. 38 passed; 0 failed`;
+const one = (body, o = {}) => win({ rail: false, strip: { tabs: [{ t: o.tab ?? "zsh" }] }, status: { agents: false, ...(o.status ?? {}) }, panes: body, overlay: o.overlay });
+
+Kit.page("Terminal", "Every state a terminal pane can be in. Today two of them (shell exited, failed to start) show nothing at all: these designs fix issues 3 and 4 in ISSUES.md.", [
+  {
+    title: "Terminal pane",
+    why: "Banners sit at the bottom of the pane, over the last line, so the scrollback above stays readable and copyable.",
+    states: {
+      "Running": () => one(term(LOG + `\n${prompt("~/dev/nib")}<span class="cur-b"></span>`, { focus: true })),
+      "Starting": () => one(term(`<span style="color:var(--faint)">Starting zsh…</span>`, { focus: true })),
+      "Shell exited": () => one(term(LOG + `\n${prompt("~/dev/nib", "exit")}`, { focus: true,
+        banner: `<div class="banner"><span class="dot"></span><div class="msg">Process exited<small>zsh · exit code 0 · after 2h 14m</small></div>
+          <button class="btn primary">Restart ↵</button><button class="btn">Close pane ⌘W</button></div>` })),
+      "Exited with error": () => one(term(`${prompt("~/dev/nib", "ssh prod")}\n<span class="e">ssh: connect to host prod port 22: Operation timed out</span>`, { focus: true,
+        banner: `<div class="banner err"><span class="dot block"></span><div class="msg">Process exited with code 255<small>ssh prod</small></div>
+          <button class="btn primary">Restart ↵</button><button class="btn">Close pane</button></div>` }), { tab: "ssh prod" }),
+      "Failed to start": () => one(`<div class="pane focus"><div class="empty"><div>
+          <div class="ic" style="color:var(--block)">${I.warn}</div><h3>Couldn't start the shell</h3>
+          <p><code>/bin/fsh</code>: no such file. This comes from <b>Shell override</b> in Settings.</p>
+          <div class="acts"><button class="btn primary">Use default shell (zsh)</button><button class="btn">Open settings</button></div></div></div></div>`),
+    },
+    spec: [
+      "Starting: the placeholder only appears if the shell takes longer than 300ms, so normal launches never flash it.",
+      "Exited: ↵ restarts in the same cwd; any other key does nothing (no accidental typing into a dead pane). Code 0 is neutral grey, non-zero is red.",
+      "Failed to start: the error comes straight from <code>create_session</code>, with a one-click fix when the cause is a setting.",
+    ],
+  },
+  {
+    title: "Find in scrollback (⌘F)",
+    why: "The match count is the state: it tells you whether there's anything to step through.",
+    states: {
+      "Matches": () => one(term(LOG.replaceAll("ok", '<span class="hl">ok</span>').replace('<span class="hl">ok</span>', '<span class="hl cur">ok</span>'), { focus: true,
+        over: `<div class="find"><span class="q">ok</span><span class="n">1 of 4</span><button class="btn ghost">↑</button><button class="btn ghost">↓</button><button class="btn ghost">×</button></div>` })),
+      "No matches": () => one(term(LOG, { focus: true,
+        over: `<div class="find"><span class="q">panic</span><span class="n none">No results</span><button class="btn ghost">↑</button><button class="btn ghost">↓</button><button class="btn ghost">×</button></div>` })),
+    },
+  },
+  {
+    title: "Clickable paths and links",
+    why: "Hovering shows exactly what will open, so a click is never a surprise.",
+    states: {
+      "Hover path": () => one(term(`${prompt("~/dev/nib", "pnpm exec tsc --noEmit")}
+<span style="text-decoration:underline;color:var(--fg);cursor:pointer">src/App.tsx:1073:13</span> - error TS2345: Argument of type 'string' is not assignable…`, { focus: true,
+        over: `<div class="toast" style="left:14px;right:auto;bottom:auto;top:58px;padding:5px 9px;font-size:11px">Open ~/dev/nib/src/App.tsx at line 1073 · ⌘-click opens in a split</div>` })),
+      "Path not found": () => one(term(`${prompt("~/dev/nib", "cat build.log")}\nwrote artifacts to <span style="text-decoration:underline">dist/old/out.js</span>`, { focus: true }),
+        { overlay: `<div class="toast"><span class="dot block"></span><span>dist/old/out.js doesn't exist</span></div>` }),
+    },
+    spec: ["New: <code>file:line:col</code> opens the editor at that line. A directory path reveals it in the explorer instead of failing (issue 9)."],
+  },
+]);
+</script></body></html>

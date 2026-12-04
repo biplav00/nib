@@ -30,7 +30,7 @@ pub struct FileContent {
 
 /// Expand a leading `~` and treat an empty/whitespace-only path as home.
 /// `"~"` → `$HOME`, `"~/dev"` → `$HOME/dev`. Non-`~` paths pass through unchanged.
-fn expand_path(path: &str) -> Result<String, String> {
+pub(crate) fn expand_path(path: &str) -> Result<String, String> {
     let trimmed = path.trim();
     if trimmed.is_empty() || trimmed == "~" {
         return home_dir();
@@ -42,7 +42,7 @@ fn expand_path(path: &str) -> Result<String, String> {
     Ok(trimmed.to_string())
 }
 
-fn home_dir() -> Result<String, String> {
+pub(crate) fn home_dir() -> Result<String, String> {
     std::env::var("HOME")
         .or_else(|_| std::env::var("USERPROFILE"))
         .map_err(|_| "could not determine home directory".to_string())

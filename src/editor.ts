@@ -14,6 +14,7 @@ import { languages } from "@codemirror/language-data";
 import { tags as t } from "@lezer/highlight";
 import type { Extension } from "@codemirror/state";
 import type { ITheme } from "@xterm/xterm";
+import { canOverwrite, isCrlf } from "./diskSync";
 
 type FileContent = { content: string; truncated: boolean; binary: boolean };
 
@@ -26,7 +27,8 @@ export type EditorSession = {
   setFile: (path: string) => Promise<void>;
   setFont: (family: string, size: number) => void;
   setTheme: (theme: ITheme) => void;
-  reload: () => Promise<void>;
+  /** Re-check the disk. `poll` = periodic check: skipped for read-only files (up to 1 MB each). */
+  reload: (poll?: boolean) => Promise<void>;
   language: () => string;
   cursor: () => { line: number; col: number };
   indent: () => string;
@@ -175,6 +177,8 @@ function detectIndent(doc: string): string {
 export async function openEditor(parent: HTMLElement, opts: EditorOptions): Promise<EditorSession> {
   const themeC = new Compartment();
   const langC = new Compartment();
+  const sepC = new Compartment(); // line separator: CRLF files must save as CRLF
+  const sepFor = (text: string) => (isCrlf(text) ? EditorState.lineSeparator.of("\r\n") : []);
   const editC = new Compartment();
 
   let curPath = opts.path;
@@ -216,8 +220,22 @@ export async function openEditor(parent: HTMLElement, opts: EditorOptions): Prom
     }
   };
 
+  // The user saw "changed on disk" and pressed save anyway: the next save overwrites on purpose.
+  let conflictSeen = false;
+  const flagConflict = () => {
+    conflictSeen = true;
+    opts.onExternalChange?.({ reloaded: false });
+  };
   const save = async () => {
     if (!editableNow) return; // no-op for read-only (binary/truncated) files
+    // Re-read before writing: an agent in the next pane may have changed the file since we
+    // loaded it, and the window never lost focus, so nothing else would have noticed.
+    const disk = await invoke<FileContent>("read_file", { path: curPath }).then(docOf, () => null);
+    if (!canOverwrite(disk, loaded, conflictSeen)) {
+      flagConflict();
+      // Reject so a Save-all on quit/close aborts instead of discarding this buffer.
+      throw new Error(`${curPath} changed on disk; save again to overwrite`);
+    }
     const written = view.state.doc.toString();
     try {
       await invoke("write_file", { path: curPath, content: written });
@@ -229,6 +247,8 @@ export async function openEditor(parent: HTMLElement, opts: EditorOptions): Prom
       throw e;
     }
     opts.onSaveError?.(null);
+    if (conflictSeen) opts.onExternalChange?.({ reloaded: true }); // clears the conflict pill
+    conflictSeen = false;
     loaded = written;
     setDirty(view.state.doc.toString() !== written);
     void refreshDiff();
@@ -242,6 +262,7 @@ export async function openEditor(parent: HTMLElement, opts: EditorOptions): Prom
       diffGutter,
       themeC.of(makeTheme(curTheme, family, size)),
       langC.of([]),
+      sepC.of(sepFor(docOf(first))),
       editC.of([EditorState.readOnly.of(!editableNow), EditorView.editable.of(editableNow)]),
       EditorView.updateListener.of((u) => {
         if (u.docChanged) setDirty(true);
@@ -292,7 +313,8 @@ export async function openEditor(parent: HTMLElement, opts: EditorOptions): Prom
 
   // Detect a file changed on disk by another program. If our buffer is clean we refresh it;
   // if it has unsaved edits we don't touch it (a real conflict) and just report it.
-  const reload = async () => {
+  const reload = async (poll = false) => {
+    if (poll && !editableNow) return;
     const f = await invoke<FileContent>("read_file", { path: curPath });
     const disk = docOf(f);
     if (disk === loaded) return; // no external change
@@ -301,6 +323,8 @@ export async function openEditor(parent: HTMLElement, opts: EditorOptions): Prom
       opts.onExternalChange?.({ reloaded: false });
       return;
     }
+    // Separator first, in its own transaction: the insert below is split by the CURRENT one.
+    view.dispatch({ effects: sepC.reconfigure(sepFor(disk)) });
     view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: disk } });
     loaded = disk;
     setDirty(false);
@@ -325,6 +349,8 @@ export async function openEditor(parent: HTMLElement, opts: EditorOptions): Prom
       curPath = path;
       editableNow = !readonly(f);
       loaded = docOf(f);
+      conflictSeen = false;
+      view.dispatch({ effects: sepC.reconfigure(sepFor(loaded)) });
       view.dispatch({
         changes: { from: 0, to: view.state.doc.length, insert: docOf(f) },
         effects: editC.reconfigure([

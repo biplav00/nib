@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>nib · settings</title><link rel="stylesheet" href="nib.css"></head>
+<body><script src="kit.js"></script><script>
+const { win, term, prompt } = Kit;
+const NAV = ["Appearance", "Terminal", "Projects", "Profiles", "Keybindings", "Notifications"];
+const set = (on, content) => win({ strip: {}, panes: term(`${prompt("~/dev/nib")}`),
+  overlay: `<div class="scrim center"><div class="set"><nav><div class="t">Settings</div>${NAV.map((n) => `<button class="${n === on ? "on" : ""}">${n}${n === "Projects" || n === "Notifications" ? ' <span class="pill info" style="font-size:9.5px">new</span>' : ""}</button>`).join("")}
+  <div class="foot">Edit settings.json ↗<br><span class="kbd">changes apply live</span></div></nav><div class="c">${content}</div></div></div>` });
+const fld = (label, ctl, hint = "") => `<div class="fld"><label>${label}${hint ? `<small>${hint}</small>` : ""}</label>${ctl}</div>`;
+const inp = (v, cls = "") => `<span class="inp ${cls}">${v}</span>`;
+const THEMES = [["Dark", "#1e1e1e", "#cccccc"], ["Light", "#ffffff", "#333"], ["Solarized", "#002b36", "#93a1a1"], ["Dracula", "#282a36", "#f8f8f2"], ["Nord", "#2e3440", "#d8dee9"]];
+
+Kit.page("Settings", "Same modal as today (⌘,), two new sections. Every field writes straight to settings.json, and edits to the file show up here live.", [
+  {
+    title: "Settings",
+    why: "Tap through sections and their states. Invalid values show inline and are never saved.",
+    states: {
+      "Appearance": () => set("Appearance", `<h4>Appearance</h4>
+        ${fld("Theme", `<div class="swatches">${THEMES.map(([n, b, f], i) => `<div class="swatch ${i ? "" : "on"}"><i style="background:${b};color:${f};font:10px/34px var(--mono)">❯ ls</i>${n}</div>`).join("")}</div>`)}
+        ${fld("Terminal font", inp('ui-monospace, "SF Mono", Menlo'))}
+        ${fld("Editor font", inp('<span style="font-family:var(--editor-mono)">JetBrains Mono</span>'), "Bundled with nib")}
+        ${fld("Font size", inp("13"), "8–32, terminal and editor")}
+        ${fld("Editor ligatures", '<span class="sw"></span>', '<span style="font-family:var(--editor-mono);font-size:12px">=> != >= ===</span>')}`),
+      "Terminal": () => set("Terminal", `<h4>Terminal</h4>${fld("Shell override", inp('<span style="color:var(--faint)">auto: /bin/zsh</span>'), "Empty = your login shell")}
+        ${fld("WebGL renderer", '<span class="sw"></span>', "Turn off if text flickers")}${fld("Scrollback", inp("10000"), "lines per pane")}
+        ${fld("When a shell exits", inp("Show banner ▾"), "or close the pane")}`),
+      "Terminal: bad shell": () => set("Terminal", `<h4>Terminal</h4>${fld("Shell override", inp("/bin/fsh", "bad"), "Empty = your login shell")}
+        <div class="err-t">/bin/fsh doesn't exist. Did you mean /bin/zsh? Not saved.</div>${fld("WebGL renderer", '<span class="sw"></span>')}`),
+      "Projects": () => set("Projects", `<h4>Projects</h4>${fld("Look for repos in", inp("~/dev, ~/work"), "Suggestions in the ⌘O picker")}
+        ${fld("Restore projects on launch", '<span class="sw"></span>')}${fld("Explorer follows", inp("Project root ▾"), "or the focused pane's folder (old)")}
+        ${fld("Show project rail", inp("When 2+ projects ▾"))}${fld("Ask before closing", inp("Only with running processes ▾"))}`),
+      "Profiles": () => set("Profiles", `<h4>Profiles <span class="grow"></span></h4>
+        <div class="card"><div class="ai">bash<small>/bin/bash -l</small></div><button class="btn ghost">Edit</button></div>
+        <div class="card"><div class="ai">ssh prod<small>/usr/bin/ssh prod · cwd ~</small></div><button class="btn ghost">Edit</button></div>
+        <div class="card"><div class="ai">psql<small>/opt/homebrew/bin/psql app_dev · project: api</small></div><button class="btn ghost">Edit</button></div>
+        <button class="btn">+ Add profile</button>`),
+      "Profiles: empty": () => set("Profiles", `<h4>Profiles</h4><div class="empty" style="height:300px"><div><h3>No profiles yet</h3>
+        <p>A profile is a named command you can open as a tab: another shell, an <code>ssh</code> host, a REPL. Optionally tied to a project.</p><div class="acts"><button class="btn primary">+ Add profile</button></div></div></div>`),
+      "Keybindings": () => set("Keybindings", `<h4>Keybindings</h4>${inp('<span style="color:var(--faint)">Search shortcuts…</span>')}<div style="height:8px"></div>
+        ${[["Open project", "⌘ O"], ["Switch to project 1–9", "⌘ 1…9"], ["Toggle project rail", "⌘ \\"], ["Jump to waiting agent", "⌘ J"], ["New tab", "⌘ T"], ["Split right", "⌘ D"], ["Command palette", "⌘ K"]]
+          .map(([n, k]) => `<div class="krow"><span>${n}</span>${k.split(" ").map((x) => `<span class="kc">${x}</span>`).join("")}</div>`).join("")}`),
+      "Keybindings: recording": () => set("Keybindings", `<h4>Keybindings</h4>
+        <div class="krow"><span>Open project</span><span class="kc">⌘</span><span class="kc">O</span></div>
+        <div class="krow rec conflict"><span>Toggle project rail</span><span class="kc">⌘</span><span class="kc">D</span><span class="kc" style="border:none">press keys…</span></div>
+        <div class="krow"><span>Split right</span><span class="kc">⌘</span><span class="kc">D</span></div>
+        <div style="margin-top:12px;display:flex;gap:8px"><button class="btn">Cancel</button><button class="btn primary">Replace Split right</button></div>`),
+      "Notifications": () => set("Notifications", `<h4>Notifications</h4>${fld("Agent needs you", inp("Toast in app ▾"), "or macOS notification when nib is in the background")}
+        ${fld("Sound", '<span class="sw off"></span>')}${fld("Long command finished", '<span class="sw off"></span>', "Notify when a command over 30s ends in a background tab")}`),
+    },
+  },
+]);
+</script></body></html>
