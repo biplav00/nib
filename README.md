@@ -85,20 +85,17 @@ cargo clippy --manifest-path src-tauri/Cargo.toml -- -D warnings
 ```
 
 ## Releasing
-Releases are cut on merge to `main`, driven by the version in the manifests — you never
+Versions are worked out from [Conventional Commits](https://www.conventionalcommits.org/) by
+[release-please](https://github.com/googleapis/release-please) — you never bump a version or
 push a tag by hand.
 
-1. Bump the version in `package.json`, `src-tauri/tauri.conf.json` and
-   `src-tauri/Cargo.toml`. All three must agree; the build fails otherwise.
-2. Add a matching `## [0.2.0]` section to [CHANGELOG.md](CHANGELOG.md). It becomes the
-   release notes, and a release with no notes fails the build.
-3. Merge to `main`.
-
-The `Release` workflow then tags `v0.2.0`, builds the universal DMG, and publishes the
-GitHub release with those notes attached.
-
-Merges that don't bump the version are skipped cheaply — the gate job notices the current
-version is already tagged and never starts the macOS runner.
+1. Merge PRs to `main` with conventional titles: `fix:` bumps the patch version, `feat:` the
+   minor; before 1.0 a breaking change (`feat!:`) also bumps the minor.
+2. release-please keeps a `chore(main): release X.Y.Z` PR open that bumps `package.json`,
+   `src-tauri/tauri.conf.json`, `src-tauri/Cargo.toml` and `Cargo.lock`, and adds the
+   [CHANGELOG.md](CHANGELOG.md) entry. Edit the changelog in that PR if you want prose.
+3. Merge it. The `Release` workflow tags `vX.Y.Z`, publishes the GitHub release, runs the
+   checks and attaches the universal DMG.
 
 ## Docs
 - [docs/HANDBOOK.md](docs/HANDBOOK.md) — the user guide: every feature, settings.json reference, troubleshooting.
