@@ -5,6 +5,20 @@ All notable changes to this project are documented here.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.1.5](https://github.com/biplav00/nib/compare/v0.1.4...v0.1.5) (2026-12-06)
+
+
+### Bug Fixes
+
+* **app:** explain failed panes, persist profiles, split out app modules ([9b27a7a](https://github.com/biplav00/nib/commit/9b27a7a3c5d67002da2931939f191798cd19d274))
+* **editor:** refuse to overwrite files changed on disk, keep crlf ([3016f82](https://github.com/biplav00/nib/commit/3016f826f9c46b9d7d4a5b1e0faa66173f485150))
+* **git:** ignore diff.external in the gutter and reuse fs path helpers ([48feb11](https://github.com/biplav00/nib/commit/48feb1128c3d867f734b95c747de07796341cd40))
+* let the pdf viewer open files outside the home folder ([03b320b](https://github.com/biplav00/nib/commit/03b320b34d7dd4000a01400669c49bcc75c801ae))
+* **pty:** signal shell exit to the frontend and accept raw input bytes ([a16468e](https://github.com/biplav00/nib/commit/a16468e59d21a7c276bb817c10c2940ab7c3a641))
+* resolve the 16 audit issues and add multi-project mockups ([0c5ccf3](https://github.com/biplav00/nib/commit/0c5ccf3f2a3ad6c6ee16e2cbd27fc518b75f3bf2))
+* **state:** write state.json atomically so a crash can't lose tabs ([7a03bfc](https://github.com/biplav00/nib/commit/7a03bfc9158ac29cbfd4ad6e8ea03482951d9d4d))
+* **terminal:** show shell exit, restart on enter, clean up failed starts ([bf08eea](https://github.com/biplav00/nib/commit/bf08eeabd491c3cc08003d783d418d5e342ba51d))
+
 ## [0.1.4] - 2026-07-16
 
 **0.1.3's terminal "fix" was wrong and is reverted.** It claimed to fix garbled TUI output; it
