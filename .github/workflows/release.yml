@@ -1,35 +1,42 @@
 name: Release
 
-# Releases are driven by the version in the manifests, not by pushing a tag.
-# Merge to main with a bumped version + a matching CHANGELOG entry, and this
-# builds the DMG, creates tag vX.Y.Z, and publishes the release.
-#
-# There is deliberately no `tags:` trigger: tauri-action creates the tag itself,
-# which would re-trigger this workflow and build the same release twice.
+# release-please keeps a "chore(main): release X.Y.Z" PR open on main, with the next version
+# worked out from the Conventional Commits since the last tag (feat -> minor, fix -> patch;
+# pre-1.0 a breaking change bumps minor) applied to package.json, tauri.conf.json, Cargo.toml,
+# Cargo.lock and CHANGELOG.md. Merging that PR makes release-please tag vX.Y.Z and publish
+# the GitHub release; the jobs below then verify and attach the DMG to it.
 on:
   push:
     branches: [main]
 
 permissions:
   contents: write
+  pull-requests: write
 
 concurrency:
   group: release-main
   cancel-in-progress: false
 
 jobs:
-  # Cheap Linux gate so the expensive macOS runner only starts on a real bump.
-  gate:
+  release-please:
     runs-on: ubuntu-latest
     outputs:
-      release: ${{ steps.check.outputs.release }}
-      version: ${{ steps.check.outputs.version }}
+      release: ${{ steps.rp.outputs.release_created }}
+      tag: ${{ steps.rp.outputs.tag_name }}
+    steps:
+      - id: rp
+        uses: googleapis/release-please-action@v4
+
+  # shortcut: release-please publishes the release before this runs, so a failed check
+  # leaves a release with no DMG; fix the cause and re-run the failed jobs.
+  verify:
+    needs: release-please
+    if: needs.release-please.outputs.release == 'true'
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0 # need tags to know what's already released
 
-      - id: check
+      - name: Check the manifests agree
         run: |
           set -euo pipefail
           ver=$(node -p "require('./src-tauri/tauri.conf.json').version")
@@ -37,41 +44,23 @@ jobs:
           # First `version =` after [package]; the [lib] section below has none.
           cargo=$(awk '/^\[package\]/{p=1;next} /^\[/{p=0} p&&/^version *=/{gsub(/[" ]/,"");sub(/^version=/,"");print;exit}' src-tauri/Cargo.toml)
           echo "tauri.conf=$ver package.json=$pkg Cargo.toml=$cargo"
-
           # A DMG whose filename contradicts its in-app version is worse than no DMG.
           [ "$ver" = "$pkg" ]   || { echo "::error::tauri.conf.json $ver != package.json $pkg"; exit 1; }
           [ "$ver" = "$cargo" ] || { echo "::error::tauri.conf.json $ver != Cargo.toml $cargo"; exit 1; }
-          echo "version=$ver" >> "$GITHUB_OUTPUT"
-
-          if git rev-parse -q --verify "refs/tags/v$ver" >/dev/null; then
-            echo "v$ver is already released — no version bump on this merge, skipping."
-            echo "release=false" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-
-          notes=$(./.github/changelog.sh "$ver")
-          if [ -z "${notes//[[:space:]]/}" ]; then
-            echo "::error::CHANGELOG.md has no '## [$ver]' section; every release needs notes."
-            exit 1
-          fi
-          echo "release=true" >> "$GITHUB_OUTPUT"
 
       # Gate the release on the same checks CI runs. ci.yml runs independently and does NOT
-      # block this workflow, so without these a version-bump merge whose tests/types/clippy
-      # fail would still publish a DMG (vite build ignores TS type errors). Only runs when a
-      # release is actually happening, so non-bump merges stay cheap.
-      - if: steps.check.outputs.release == 'true'
-        uses: pnpm/action-setup@v4
-      - if: steps.check.outputs.release == 'true'
-        uses: actions/setup-node@v4
+      # block this workflow, so without these a release whose tests/types/clippy fail would
+      # still get a DMG (vite build ignores TS type errors). Only runs when a release was
+      # created, so ordinary merges stay cheap.
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
         with:
           node-version: 22
           cache: pnpm
       # cargo test/clippy link the Tauri stack, which on Linux needs these system libs — without
       # them `glib-sys` fails to build and the gate dies at exit 101 instead of verifying
       # anything. Kept in step with ci.yml's `rust` job, which installs the same set.
-      - if: steps.check.outputs.release == 'true'
-        name: Install Tauri system dependencies
+      - name: Install Tauri system dependencies
         run: |
           sudo apt-get update
           sudo apt-get install -y \
@@ -80,16 +69,13 @@ jobs:
             librsvg2-dev \
             patchelf \
             libxdo-dev
-      - if: steps.check.outputs.release == 'true'
-        uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@stable
         with:
           components: clippy
-      - if: steps.check.outputs.release == 'true'
-        uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@v2
         with:
           workspaces: "src-tauri -> target"
-      - if: steps.check.outputs.release == 'true'
-        name: Verify (types, tests, clippy) before building the release
+      - name: Verify (types, tests, clippy) before building the release
         run: |
           set -euo pipefail
           pnpm install --frozen-lockfile
@@ -99,11 +85,8 @@ jobs:
           cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
 
   release:
-    needs: gate
-    if: needs.gate.outputs.release == 'true'
+    needs: [release-please, verify]
     runs-on: macos-latest
-    env:
-      VERSION: ${{ needs.gate.outputs.version }}
     steps:
       - uses: actions/checkout@v4
 
@@ -113,14 +96,11 @@ jobs:
           node-version: 22
           cache: pnpm
 
-      - id: notes
-        run: |
-          set -euo pipefail
-          {
-            echo 'body<<CHANGELOG_NOTES_EOF'
-            ./.github/changelog.sh "$VERSION"
-            echo 'CHANGELOG_NOTES_EOF'
-          } >> "$GITHUB_OUTPUT"
+      - id: release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ needs.release-please.outputs.tag }}
+        run: echo "id=$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$TAG" --jq .id)" >> "$GITHUB_OUTPUT"
 
       - uses: dtolnay/rust-toolchain@stable
         with:
@@ -140,8 +120,5 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
-          tagName: v${{ env.VERSION }}
-          releaseName: nib v${{ env.VERSION }}
-          releaseBody: ${{ steps.notes.outputs.body }}
-          releaseDraft: false
+          releaseId: ${{ steps.release.outputs.id }}
           args: --target universal-apple-darwin
