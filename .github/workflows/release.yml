@@ -27,62 +27,14 @@ jobs:
       - id: rp
         uses: googleapis/release-please-action@v4
 
+  # ci.yml doesn't block this workflow, so without this a release whose checks fail would
+  # still get a DMG.
   # shortcut: release-please publishes the release before this runs, so a failed check
   # leaves a release with no DMG; fix the cause and re-run the failed jobs.
   verify:
     needs: release-please
     if: needs.release-please.outputs.release == 'true'
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: Check the manifests agree
-        run: |
-          set -euo pipefail
-          ver=$(node -p "require('./src-tauri/tauri.conf.json').version")
-          pkg=$(node -p "require('./package.json').version")
-          # First `version =` after [package]; the [lib] section below has none.
-          cargo=$(awk '/^\[package\]/{p=1;next} /^\[/{p=0} p&&/^version *=/{gsub(/[" ]/,"");sub(/^version=/,"");print;exit}' src-tauri/Cargo.toml)
-          echo "tauri.conf=$ver package.json=$pkg Cargo.toml=$cargo"
-          # A DMG whose filename contradicts its in-app version is worse than no DMG.
-          [ "$ver" = "$pkg" ]   || { echo "::error::tauri.conf.json $ver != package.json $pkg"; exit 1; }
-          [ "$ver" = "$cargo" ] || { echo "::error::tauri.conf.json $ver != Cargo.toml $cargo"; exit 1; }
-
-      # Gate the release on the same checks CI runs. ci.yml runs independently and does NOT
-      # block this workflow, so without these a release whose tests/types/clippy fail would
-      # still get a DMG (vite build ignores TS type errors). Only runs when a release was
-      # created, so ordinary merges stay cheap.
-      - uses: pnpm/action-setup@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-          cache: pnpm
-      # cargo test/clippy link the Tauri stack, which on Linux needs these system libs — without
-      # them `glib-sys` fails to build and the gate dies at exit 101 instead of verifying
-      # anything. Kept in step with ci.yml's `rust` job, which installs the same set.
-      - name: Install Tauri system dependencies
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y \
-            libwebkit2gtk-4.1-dev \
-            libappindicator3-dev \
-            librsvg2-dev \
-            patchelf \
-            libxdo-dev
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          components: clippy
-      - uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: "src-tauri -> target"
-      - name: Verify (types, tests, clippy) before building the release
-        run: |
-          set -euo pipefail
-          pnpm install --frozen-lockfile
-          pnpm exec tsc --noEmit
-          pnpm test
-          cargo test --manifest-path src-tauri/Cargo.toml
-          cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
+    uses: ./.github/workflows/ci.yml
 
   release:
     needs: [release-please, verify]
