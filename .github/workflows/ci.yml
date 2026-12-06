@@ -1,20 +1,42 @@
 name: CI
 
+# PRs only: main only moves by merging a PR that already passed here, and release.yml
+# calls this workflow to gate a release, so a run on every push to main would repeat both.
 on:
-  push:
   pull_request:
+    paths-ignore:
+      - "**.md"
+      - "docs/**"
+  workflow_call:
+
+# A new push to a PR makes its running checks stale.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   frontend:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - name: Check the manifests agree
+        run: |
+          set -euo pipefail
+          ver=$(node -p "require('./src-tauri/tauri.conf.json').version")
+          pkg=$(node -p "require('./package.json').version")
+          # First `version =` after [package]; the [lib] section below has none.
+          cargo=$(awk '/^\[package\]/{p=1;next} /^\[/{p=0} p&&/^version *=/{gsub(/[" ]/,"");sub(/^version=/,"");print;exit}' src-tauri/Cargo.toml)
+          echo "tauri.conf=$ver package.json=$pkg Cargo.toml=$cargo"
+          # A DMG whose filename contradicts its in-app version is worse than no DMG.
+          [ "$ver" = "$pkg" ]   || { echo "::error::tauri.conf.json $ver != package.json $pkg"; exit 1; }
+          [ "$ver" = "$cargo" ] || { echo "::error::tauri.conf.json $ver != Cargo.toml $cargo"; exit 1; }
       - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v4
         with:
           node-version: 22
           cache: pnpm
       - run: pnpm install --frozen-lockfile
+      # vite build ignores TS type errors, so the type check has to run on its own.
       - run: pnpm exec tsc --noEmit
       - run: pnpm test
       - run: pnpm build
@@ -23,6 +45,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      # cargo test/clippy link the Tauri stack, which on Linux needs these system libs;
+      # without them `glib-sys` fails to build.
       - name: Install Tauri system dependencies
         run: |
           sudo apt-get update
@@ -39,4 +63,4 @@ jobs:
         with:
           workspaces: "src-tauri -> target"
       - run: cargo test --manifest-path src-tauri/Cargo.toml
-      - run: cargo clippy --manifest-path src-tauri/Cargo.toml -- -D warnings
+      - run: cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
