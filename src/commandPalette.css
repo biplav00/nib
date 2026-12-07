@@ -1,9 +1,3 @@
-/* ============================================================
-   Command palette — ⌘K overlay. Reuses the shadcn-ish tokens
-   defined on :root in App.css (--card, --border, --muted, etc.).
-   Sits above the settings modal (z-index 100) at 200.
-   ============================================================ */
-
 .cmd-backdrop {
   position: fixed;
   inset: 0;
@@ -47,7 +41,6 @@
   color: var(--faint);
 }
 .cmd-input:focus {
-  /* subtle inset ring on focus (optional per spec) */
   box-shadow: inset 0 -1px 0 0 var(--ring);
 }
 
@@ -92,7 +85,6 @@
   gap: 4px;
 }
 
-/* Key-caps — small mono faint bordered pills (overrides the sans .kcap in App.css). */
 .cmd-palette kbd.kcap {
   display: inline-flex;
   align-items: center;

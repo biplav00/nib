@@ -48,11 +48,8 @@ import { maxNodeId, type PersistLeaf, type PersistState, type PersistTab } from 
 import "./App.css";
 
 type Tab = { id: number; title: string; root: Node; activeLeaf: number };
-// A pane leaf is either a terminal or a file editor. Terminal is the default (absent = term).
 type LeafKind = { type: "term" } | { type: "editor"; path: string } | { type: "pdf"; path: string };
 
-// One recognized agent CLI running in a session (emitted by the Rust monitor).
-// `done` = the agent process just exited (lingers briefly, then the row drops).
 type AgentStatus = "working" | "idle" | "blocked" | "done";
 type AgentInfo = {
   session_id: number;
@@ -64,10 +61,6 @@ type AgentInfo = {
 
 const FULL: Rect = { x: 0, y: 0, w: 100, h: 100 };
 
-// A detached plain-object copy of a pane tree. The pure tree ops (splitLeaf/closeLeaf/
-// setRatio) reuse node references for unchanged subtrees; if any reused node is still the
-// object Solid's store is backed by, setState merges the new tree INTO it in place and can
-// build a self-cycle (root.a === root). Cloning severs all identity with the live store.
 const snapshot = (root: Node): Node => structuredClone(unwrap(root));
 
 function App() {
@@ -75,15 +68,13 @@ function App() {
     tabs: [],
     activeId: -1,
   });
-  // Live terminal sessions and per-leaf metadata, keyed by leaf id.
   const sessions = new Map<number, TerminalSession>();
-  const editors = new Map<number, EditorSession>(); // editor leaves, keyed by leaf id
-  const leafKind = new Map<number, LeafKind>(); // absent ⇒ terminal
-  const leafCwd = new Map<number, string | undefined>(); // initial cwd for opening
-  const leafShell = new Map<number, string | undefined>(); // per-leaf shell override (profiles)
-  const leafArgs = new Map<number, string[] | undefined>(); // per-leaf shell args (profiles)
+  const editors = new Map<number, EditorSession>();
+  const leafKind = new Map<number, LeafKind>();
+  const leafCwd = new Map<number, string | undefined>();
+  const leafShell = new Map<number, string | undefined>();
+  const leafArgs = new Map<number, string[] | undefined>();
   const leafTitle = new Map<number, string>();
-  // Manual tab-name overrides (double-click a tab to rename). Absent ⇒ derive from cwd/file.
   const [renamed, setRenamed] = createSignal<Record<number, string>>({});
   const [renaming, setRenaming] = createSignal<{ tabId: number; value: string } | null>(null);
   const [dragTab, setDragTab] = createSignal<number | null>(null);
@@ -99,21 +90,16 @@ function App() {
   };
   const tabPred = (tabId: number) => (t: Tab) => t.id === tabId;
 
-  // --- Agents panel ---
   const [agents, setAgents] = createSignal<AgentInfo[]>([]);
   const [sidebarOpen, setSidebarOpen] = createSignal(false);
   const [settingsOpen, setSettingsOpen] = createSignal(false);
   const [paletteOpen, setPaletteOpen] = createSignal(false);
   const [profileMenu, setProfileMenu] = createSignal(false);
-  const [now, setNow] = createSignal(Date.now()); // ticks for clock + elapsed
-  // Effective keymap = built-in defaults + user overrides from settings.json (reactive so
-  // the Settings list and the global handler both track live edits).
+  const [now, setNow] = createSignal(Date.now());
   const [keymap, setKeymap] = createSignal<Keymap>(DEFAULT_KEYMAP);
-  // Broadcast mode: keystrokes in one pane are mirrored to every other pane in the active tab.
   const [broadcast, setBroadcast] = createSignal(false);
   const [profiles, setProfiles] = createSignal<Profile[]>([]);
 
-  // --- Live cwd per tab (tab folder name + status-bar path, Terax-style) ---
   const [cwds, setCwds] = createSignal<Record<number, string>>({});
   let homePath = "";
   const tildePath = (p?: string): string => {
@@ -130,12 +116,9 @@ function App() {
     const b = t.split("/").pop();
     return b && b.length > 0 ? b : "/";
   };
-  // Poll each tab's active-pane cwd (backend resolves it from the fg pid, so it's live).
   const pollCwds = async () => {
     const entries = await Promise.all(
       state.tabs.map(async (t) => {
-        // Prefer the active pane's terminal; fall back to any terminal in the tab (the
-        // active pane may be an editor, which has no cwd of its own).
         const s =
           sessions.get(t.activeLeaf) ??
           leafIds(t.root)
@@ -151,8 +134,6 @@ function App() {
     );
     const rec: Record<number, string> = {};
     for (const [id, cwd] of entries) if (cwd) rec[id] = cwd;
-    // Only push a new object when something actually changed — otherwise every consumer of
-    // cwds() (tab labels, pinnedRoot effect) re-runs each tick for nothing.
     setCwds((prev) => {
       const keys = Object.keys(rec);
       const same =
@@ -161,8 +142,6 @@ function App() {
     });
   };
   const baseName = (p: string): string => p.replace(/\/+$/, "").split("/").pop() || p;
-  // A tab shows its manual name (if renamed), else its active pane's file name when that pane
-  // is an editor, else the cwd folder.
   const tabLabel = (tab: Tab): string => {
     const manual = renamed()[tab.id];
     if (manual) return manual;
@@ -183,7 +162,6 @@ function App() {
     setRenaming(null);
     schedulePersist();
   };
-  // Reorder tabs by drag-and-drop: move the dragged tab to the drop target's position.
   const reorderTabs = (fromId: number, toId: number) => {
     if (fromId === toId) return;
     setState("tabs", (tabs) => {
@@ -198,10 +176,6 @@ function App() {
     schedulePersist();
   };
 
-  // Git state of the active tab's cwd: branch, ahead/behind, and changed files (status bar,
-  // explorer decorations, changes panel). Polled with the cwds; the branch/ahead-behind only
-  // move on cd/checkout, but file status changes on every edit, so beyond the cwd-change gate
-  // we force a refresh every ~5s (and refreshGit() runs immediately after a save).
   const [git, setGit] = createSignal<GitStatus | null>(null);
   let lastGitCwd: string | undefined;
   let gitTick = 0;
@@ -217,21 +191,17 @@ function App() {
     }
   };
   const refreshGit = () => {
-    lastGitCwd = undefined; // bypass the cwd gate
+    lastGitCwd = undefined;
     void pollGit();
   };
 
-  // Git decoration for one explorer row (see indexGitMarks); rebuilt once per git update.
   const gitMarks = createMemo(() => indexGitMarks(git()));
   const gitMark = (path: string, isDir: boolean) => gitMarks()(path, isDir);
 
-  // --- Editor dirty state (unsaved-changes dot + close guard) ---
   const [dirtyLeaves, setDirtyLeaves] = createSignal<ReadonlySet<number>>(new Set());
   const [confirmClose, setConfirmClose] = createSignal<
     { name: string; leafIds: number[]; proceed: () => void } | null
   >(null);
-  // Prompt before anything that would discard unsaved editor edits in `leafIds`. If none of
-  // them are dirty, run `proceed` immediately; otherwise show the Save/Discard/Cancel modal.
   const confirmDirty = (name: string, leafIds: number[], proceed: () => void) => {
     const dirty = leafIds.filter((id) => dirtyLeaves().has(id));
     if (dirty.length === 0) return proceed();
@@ -248,29 +218,19 @@ function App() {
   const tabHasDirty = (tab: Tab): boolean =>
     leafIds(tab.root).some((id) => dirtyLeaves().has(id));
 
-  // App-quit guard: Cmd+Q (routed through the Rust menu's "quit-requested" event) and the
-  // red traffic light (onCloseRequested) both land here. Any unsaved editor in ANY tab goes
-  // through the same Save/Discard/Cancel modal as pane/tab close; proceeding destroys the
-  // window directly — destroy() skips re-firing close-requested, so no loop.
-  // ponytail: Dock-icon Quit / logout exit via ExitRequested and are NOT guarded — covering
-  // them needs async confirm plumbing through RunEvent; Cmd+Q + red light are the
-  // muscle-memory paths.
   const requestAppClose = () => {
     const dirty = state.tabs
       .flatMap((t) => leafIds(t.root))
       .filter((id) => dirtyLeaves().has(id));
     const name = dirty.length === 1 ? dirtyName(dirty[0]) : `${dirty.length} files`;
-    // Persist first: the debounce/5s timer would otherwise drop the last few seconds of changes.
     confirmDirty(name, dirty, () => void persist().finally(() => getCurrentWindow().destroy()));
   };
 
-  // --- In-app update: checked once per launch against the GitHub release's latest.json ---
   const [update, setUpdate] = createSignal<Update | null>(null);
   const [updating, setUpdating] = createSignal(false);
   const installUpdate = (u: Update) => {
     const dirty = state.tabs.flatMap((t) => leafIds(t.root)).filter((id) => dirtyLeaves().has(id));
     const name = dirty.length === 1 ? dirtyName(dirty[0]) : `${dirty.length} files`;
-    // Restarting drops unsaved edits, so it goes through the same guard as quit.
     confirmDirty(name, dirty, async () => {
       setUpdating(true);
       try {
@@ -285,23 +245,16 @@ function App() {
     });
   };
 
-  // --- File explorer ---
   const [explorerOpen, setExplorerOpen] = createSignal(false);
-  // The left container is tabbed: the file tree ("files") and git changes ("git").
   const [sideTab, setSideTab] = createSignal<"files" | "git">("files");
-  // Root the tree at the active tab's live cwd (from the cwds poll); home until known.
-  // Editor/pdf tabs have no cwd — keep the last real directory instead of snapping to "~",
-  // so opening a file leaves the tree where it was.
   const [pinnedRoot, setPinnedRoot] = createSignal("~");
   createEffect(() => {
     const c = cwds()[state.activeId];
     if (c) setPinnedRoot(c);
   });
   const rootDir = pinnedRoot;
-  // "Needs you": blocked (waiting on a y/n) or idle (finished its turn, your move).
   const needsYou = (a: AgentInfo) => a.status === "blocked" || a.status === "idle";
   const needsYouCount = () => agents().filter(needsYou).length;
-  // Sort needs-you-first (blocked, idle), then working, then just-exited (done) last.
   const STATUS_RANK: Record<AgentStatus, number> = { blocked: 0, idle: 1, working: 2, done: 3 };
   const sortedAgents = () =>
     [...agents()].sort(
@@ -320,7 +273,6 @@ function App() {
     const d = new Date(now());
     return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
   };
-  // Most-urgent agent status among agents living in a tab (for its tab-bar dot).
   const tabAgentStatus = (tabId: number): AgentStatus | undefined => {
     let best: AgentStatus | undefined;
     for (const a of agents()) {
@@ -329,7 +281,6 @@ function App() {
     }
     return best;
   };
-  // Which tab/leaf a backend session currently lives in (for click-to-jump).
   const locate = (sessionId: number): { tabId: number; leafId: number } | undefined => {
     for (const [leafId, s] of sessions) {
       if (s.sessionId !== sessionId) continue;
@@ -345,7 +296,6 @@ function App() {
     focusLeaf(loc.tabId, loc.leafId);
   };
 
-  // --- Search ---
   const [search, setSearch] = createSignal({ open: false, query: "" });
   let searchInput: HTMLInputElement | undefined;
   const closeSearch = () => {
@@ -360,7 +310,6 @@ function App() {
     else s.findNext(query);
   };
 
-  // --- Focus ---
   const focusLeaf = (tabId: number, leafId: number) => {
     setState("tabs", tabPred(tabId), "activeLeaf", leafId);
     const title = leafTitle.get(leafId);
@@ -382,7 +331,6 @@ function App() {
     if (t) focusLeaf(tabId, t.activeLeaf);
   };
 
-  // --- Tabs ---
   const openTab = (title: string, cwd?: string) => {
     const leafId = nextPaneId++;
     leafCwd.set(leafId, cwd);
@@ -407,8 +355,6 @@ function App() {
     else if (nextActive !== state.activeId) activate(nextActive);
     schedulePersist();
   };
-  // Guarded entry point (tab × button, Cmd+Shift+W): a tab can hold several editor panes,
-  // so confirm if ANY leaf in its subtree has unsaved edits before closing them all.
   const closeTab = (id: number) => {
     const t = state.tabs.find((x) => x.id === id);
     confirmDirty(t ? tabLabel(t) : "tab", t ? leafIds(t.root) : [], () => doCloseTab(id));
@@ -420,18 +366,15 @@ function App() {
     if (next >= 0) activate(state.tabs[next].id);
   };
 
-  // --- Panes ---
   const doSplit = async (dir: Dir) => {
     const t = activeTab();
     if (!t) return;
-    // Inherit the active pane's cwd so the split opens "here".
     let cwd: string | undefined;
     const s = sessions.get(t.activeLeaf);
     if (s) {
       try {
         cwd = (await invoke<string | null>("session_cwd", { id: s.sessionId })) ?? undefined;
       } catch {
-        /* fall back to home */
       }
     }
     const branchId = nextPaneId++;
@@ -443,15 +386,11 @@ function App() {
     schedulePersist();
   };
 
-  // Load `path` into an existing editor leaf, refreshing its header name and markdown-preview
-  // chrome (so preview state doesn't leak across a file swap). Caller must dirty-guard first.
   const dirtyName = (leafId: number): string => {
     const k = leafKind.get(leafId);
     return k?.type === "editor" ? baseName(k.path) : "file";
   };
   const swapEditorFile = async (tabId: number, leafId: number, path: string) => {
-    // Load first: if the read fails (a directory, a deleted file) the pane keeps its old file
-    // AND its old name, instead of showing the new name over the old text.
     const ed = editors.get(leafId);
     if (ed) {
       try {
@@ -466,8 +405,6 @@ function App() {
     focusLeaf(tabId, leafId);
   };
 
-  // Open a file in an editor pane: reuse the tab's existing editor pane if there is one,
-  // otherwise split the focused pane to the right and make the new leaf an editor.
   const openFile = (path: string) => {
     const t = activeTab();
     if (!t) return;
@@ -484,9 +421,6 @@ function App() {
     focusLeaf(t.id, leafId);
   };
 
-  // Open a file from the explorer as its own tab. Text files reuse an existing editor tab
-  // (so repeated clicks don't spawn a tab each time); PDFs always get a fresh viewer tab
-  // (the webview renders them natively — no CodeMirror involved).
   const openFileTab = (path: string) => {
     const kind: LeafKind = /\.pdf$/i.test(path) ? { type: "pdf", path } : { type: "editor", path };
     if (kind.type === "editor") {
@@ -507,14 +441,11 @@ function App() {
     schedulePersist();
   };
 
-  // Remove a leaf from a tab's tree (last pane → close the tab). Session/editor disposal
-  // happens when the PaneLeaf unmounts.
   const doClosePane = (tabId: number, leafId: number) => {
     const t = state.tabs.find((x) => x.id === tabId);
     if (!t) return;
     const newRoot = closeLeaf(snapshot(t.root), leafId);
     if (newRoot === null) {
-      // Last pane already dirty-guarded by closePane — raw close, no second prompt.
       doCloseTab(tabId);
       return;
     }
@@ -541,7 +472,6 @@ function App() {
     setState("tabs", tabPred(tabId), "root", (r) => setRatio(snapshot(r), branchId, ratio));
   };
 
-  // --- Commands ---
   const registry = createCommandRegistry();
   registry.register({ id: "tab.new", run: newTab });
   registry.register({ id: "tab.close", run: () => closeTab(state.activeId) });
@@ -556,7 +486,7 @@ function App() {
     id: "editor.save",
     run: () => {
       const t = activeTab();
-      if (t) editors.get(t.activeLeaf)?.save().catch(() => { /* shown in the editor header */ });
+      if (t) editors.get(t.activeLeaf)?.save().catch(() => {});
     },
   });
   registry.register({
@@ -587,14 +517,11 @@ function App() {
   registry.register({ id: "view.palette", run: () => setPaletteOpen((v) => !v) });
   registry.register({ id: "pane.broadcast", run: () => setBroadcast((v) => !v) });
 
-  // Command palette (Cmd+K): every labelled command + its current key, run via the registry.
   const paletteCommands = (): PaletteCommand[] =>
     buildKeybindings(keymap()).flatMap((s) =>
       s.items.map(({ id, label, keys }) => ({ id, label, group: s.group, keys: keys.length ? keys : undefined })),
     );
 
-  // Open a path token clicked in the terminal. Relative tokens resolve against the pane's
-  // live cwd; absolute/~ paths open as-is. (Directories will just fail to open — files only.)
   const openPathToken = async (token: string, leafId: number) => {
     let path = token;
     if (!path.startsWith("/") && !path.startsWith("~")) {
@@ -604,7 +531,6 @@ function App() {
         try {
           base = (await invoke<string | null>("session_cwd", { id: s.sessionId })) ?? base;
         } catch {
-          /* keep last-known */
         }
       }
       if (base) path = base.replace(/\/+$/, "") + "/" + path;
@@ -612,7 +538,6 @@ function App() {
     openFile(path);
   };
 
-  // Open a new tab from a launch profile (named shell + optional args + starting cwd).
   const openProfile = (p: Profile) => {
     const leafId = nextPaneId++;
     leafCwd.set(leafId, p.cwd ?? undefined);
@@ -625,21 +550,11 @@ function App() {
     schedulePersist();
   };
 
-  // xterm consults this before sending a key to the PTY: return true to swallow it (it's an
-  // app binding). The command itself is run by the global capture listener below — NOT here —
-  // so a chord never double-fires. This only stops app chords from leaking into the shell.
   const onKey = (e: KeyboardEvent): boolean => resolveBinding(keymap(), e) !== null;
 
-  // Authoritative keybinding handler. A capture-phase window listener sees every keydown
-  // before xterm's textarea or CodeMirror can, so app shortcuts fire the same in a terminal,
-  // an editor pane, or the explorer — fixing the old "shortcuts dead while editing" gap.
-  // Commands that are terminal-oriented; inside a CodeMirror editor we let CM handle these
-  // chords natively (copy/paste/find operate on the editor, not the — possibly absent — term).
   const CM_NATIVE = new Set(["terminal.copy", "terminal.paste", "view.search"]);
   const handleGlobalKey = (e: KeyboardEvent) => {
     const t = e.target as HTMLElement | null;
-    // Real text fields (settings, search, command palette, tab rename) own their own keys —
-    // otherwise Cmd+V pastes into the shell and Cmd+W closes the pane mid-rename.
     if (t?.closest(".modal-backdrop, .searchbar, .cmd-palette, .tab-rename")) return;
     const id = resolveBinding(keymap(), e);
     if (!id) return;
@@ -649,7 +564,6 @@ function App() {
     registry.run(id);
   };
 
-  // --- Persistence (full split-tree + per-leaf cwd, so layout survives a restart) ---
   let lastPersisted = "";
   const persist = async () => {
     const tabs: PersistTab[] = await Promise.all(
@@ -662,7 +576,6 @@ function App() {
               try {
                 cwd = await invoke<string | null>("session_cwd", { id: s.sessionId });
               } catch {
-                /* keep last-known */
               }
             }
             return { id, cwd, shell: leafShell.get(id), args: leafArgs.get(id) };
@@ -677,16 +590,12 @@ function App() {
     try {
       await invoke("save_state", { state: JSON.parse(payload) });
     } catch {
-      /* best-effort */
     }
   };
 
-  // Rebuild a tab from persisted layout. Editor leaves restore as terminals (open files are
-  // transient); ids are reused from the saved tree and the counter bumped past them.
   const restoreTab = (t: PersistTab) => {
     const anyT = t as PersistTab & { cwd?: string | null };
     if (!t.root) {
-      // Legacy (v1) record: a single terminal with a cwd.
       openTab(t.title, anyT.cwd ?? undefined);
       return;
     }
@@ -720,20 +629,17 @@ function App() {
     setProfiles(cfg.profiles ?? []);
     applyChrome(themeById(cfg.theme).chrome);
 
-    // Global app-shortcut handler (capture phase, before xterm/CodeMirror) — see onKey above.
     window.addEventListener("keydown", handleGlobalKey, true);
     onCleanup(() => window.removeEventListener("keydown", handleGlobalKey, true));
 
     let restored = false;
     try {
-      // load_state now returns arbitrary JSON (null when absent/corrupt).
       const saved = await invoke<PersistState | null>("load_state");
       if (saved && saved.tabs && saved.tabs.length > 0) {
         for (const t of saved.tabs) restoreTab(t);
         restored = true;
       }
     } catch {
-      /* fresh tab */
     }
     if (!restored) newTab();
 
@@ -743,24 +649,18 @@ function App() {
     const unlisten = await listen<AgentInfo[]>("agents-changed", (e) => setAgents(e.payload));
     onCleanup(unlisten);
 
-    // Red light / window close: always take over (preventDefault), then requestAppClose
-    // destroys immediately when nothing is dirty, or shows the confirm modal first.
     const unlistenClose = await getCurrentWindow().onCloseRequested((e) => {
       e.preventDefault();
       requestAppClose();
     });
     onCleanup(unlistenClose);
 
-    // Cmd+Q: the Rust menu emits this instead of quitting (see lib.rs) so it gets the
-    // same dirty-check as the red light.
     const unlistenQuit = await listen("quit-requested", requestAppClose);
     onCleanup(unlistenQuit);
 
-    // Hot-reload when settings.json changes on disk (external edit or our own save).
     const unlistenCfg = await listen<Config>("config-changed", (e) => applyLive(e.payload));
     onCleanup(unlistenCfg);
 
-    // Offline / dev builds / no release yet: stay quiet, it's not worth an error.
     check().then(setUpdate, () => {});
 
     const tick = window.setInterval(() => setNow(Date.now()), 1000);
@@ -769,7 +669,6 @@ function App() {
     try {
       homePath = (await homeDir()).replace(/\/+$/, "");
     } catch {
-      /* leave blank; paths just won't collapse to ~ */
     }
     const pollAll = async () => {
       for (const e of editors.values()) void e.reload(true).catch(() => {});
@@ -793,7 +692,6 @@ function App() {
     webgl: cfg.webgl,
     onKey,
     onOpenPath: (p) => void openPathToken(p, leafId),
-    // Broadcast mode: mirror this pane's keystrokes to every sibling pane in its tab.
     onInput: (data) => {
       if (!broadcast()) return;
       const t = state.tabs.find((x) => leafIds(x.root).includes(leafId));
@@ -804,8 +702,6 @@ function App() {
     },
   });
 
-  // Push the visible bits (font + theme) into every live session and the app chrome.
-  // No save — used both by applySettings and by the settings.json file watcher.
   const applyLive = (next: Config) => {
     cfg = next;
     setKeymap({ ...DEFAULT_KEYMAP, ...(next.keybindings ?? {}) });
@@ -822,24 +718,19 @@ function App() {
     }
   };
 
-  // From the Settings dialog: persist to settings.json, then apply live. (An external
-  // edit to the file instead arrives via the `config-changed` listener below.)
   const applySettings = async (next: Config) => {
     try {
       await invoke("save_config", { config: next });
     } catch {
-      /* best-effort; the live change still applies */
     }
     applyLive(next);
   };
 
-  // Open settings.json in the OS default editor — Zed's "Open settings.json".
   const openSettingsFile = async () => {
     try {
       const path = await invoke<string>("settings_path");
       await openPath(path);
     } catch {
-      /* nothing sensible to do if the OS can't open it */
     }
   };
 
@@ -856,25 +747,15 @@ function App() {
     session.focus();
   };
 
-  // Display name for the editor header: path relative to the tab's cwd, else basename.
   const relName = (tabId: number, path: string): string => {
     const cwd = cwds()[tabId]?.replace(/\/+$/, "");
     if (cwd && path.startsWith(cwd + "/")) return path.slice(cwd.length + 1);
     return baseName(path);
   };
-  // Per-editor updater to refresh the header filename when a pane is reused for a new file.
   const editorSetName = new Map<number, (n: string) => void>();
-  // Per-editor hook to re-sync the markdown-preview chrome (button visibility + preview off)
-  // when a reused pane loads a different file — so preview state never leaks across a swap.
   const editorRefreshMd = new Map<number, (path: string) => void>();
-  // In-flight mount guard: mountLeaf is async but unmount is sync, so a pane closed mid-mount
-  // would otherwise register (and leak) a PTY/editor into a dead leaf. Holds only mounts that
-  // are still resolving, so it can't grow. unmount flips `cancelled`; the mount self-disposes.
   const mountTokens = new Map<number, { cancelled: boolean }>();
 
-  // Open the right thing in a freshly-mounted pane leaf (terminal or editor). An editor leaf
-  // gets a header bar (filename · language · Ln:Col · indent · unsaved dot) above the CM6 view,
-  // updated imperatively from the editor's callbacks.
   const mountLeaf = (tabId: number, leafId: number, el: HTMLElement) =>
     mountLeafContent(tabId, leafId, el).catch((e) => {
       mountTokens.delete(leafId);
@@ -896,8 +777,6 @@ function App() {
     const token = { cancelled: false };
     mountTokens.set(leafId, token);
     if (lk?.type === "pdf") {
-      // Native webview PDF rendering — no library. convertFileSrc needs the asset protocol
-      // (enabled in tauri.conf.json). Just a header + a full-height iframe.
       el.classList.add("has-editor", "has-pdf");
       const header = document.createElement("div");
       header.className = "ed-header";
@@ -952,7 +831,7 @@ function App() {
         onDirty: (d) => {
           markDirty(leafId, d);
           header.classList.toggle("dirty", d);
-          if (!d) refreshGit(); // a save/reload changed the working tree — refresh git state
+          if (!d) refreshGit();
         },
         onFocus: () => focusLeaf(tabId, leafId),
         onCursor: ({ line, col }) => (posEl.textContent = `Ln ${line}, Col ${col}`),
@@ -960,33 +839,20 @@ function App() {
           langEl.textContent = language;
           indEl.textContent = indent;
         },
-        // Auto-reloaded (no local edits) → clear the flag; conflict (dirty + disk changed) →
-        // show the "changed on disk" pill so the user knows saving will overwrite.
         onExternalChange: ({ reloaded }) => header.classList.toggle("conflict", !reloaded),
-        // Show a "save failed" pill on a rejected write (the dirty dot alone reads as
-        // "unsaved", not "couldn't save"). Cleared on the next successful save.
         onSaveError: (message) => {
           header.classList.toggle("save-failed", message !== null);
           saveErrEl.textContent = message ? "save failed" : "";
           saveErrEl.title = message ?? "";
         },
       });
-      if (token.cancelled) return void ed.dispose(); // pane closed mid-mount — don't register
+      if (token.cancelled) return void ed.dispose();
       editors.set(leafId, ed);
 
-      // A swapEditorFile that landed while openEditor awaited already updated leafKind and
-      // the header name (editorSetName registers before the await), but had no editor to
-      // retarget — the buffer would sit on the old file under the new file's name, forever.
-      // Re-read the kind and catch up; no awaits separate this from editors.set above, so
-      // no further swap can interleave.
       const curKind = leafKind.get(leafId);
       const curPath = curKind?.type === "editor" ? curKind.path : kind.path;
       if (curPath !== kind.path) void ed.setFile(curPath);
 
-      // Markdown: a preview toggle in the header. Swaps the CM body for rendered HTML
-      // (current buffer, so unsaved edits show) — click again to go back to editing. The
-      // button + preview div always exist but hide for non-markdown files, so a pane reused
-      // for a different file (editorRefreshMd) can re-sync without leaking preview state.
       const preview = document.createElement("div");
       preview.className = "md-preview";
       body.after(preview);
@@ -1006,25 +872,23 @@ function App() {
       const isMd = (p: string) => /\.(md|markdown)$/i.test(p);
       const applyMd = (p: string) => {
         btn.style.display = isMd(p) ? "" : "none";
-        setPreview(false); // always land in edit mode on (re)load
+        setPreview(false);
       };
-      applyMd(curPath); // current path, not the pre-await capture (see the swap catch-up above)
+      applyMd(curPath);
       editorRefreshMd.set(leafId, applyMd);
       mountTokens.delete(leafId);
     } else {
       const s = await openTerminal(el, paneOptions(leafId));
-      if (token.cancelled) return void s.dispose(); // pane closed mid-mount — don't register
+      if (token.cancelled) return void s.dispose();
       registerLeaf(tabId, leafId, s);
       mountTokens.delete(leafId);
     }
   };
 
   const unmountLeaf = (leafId: number) => {
-    // If a mount is still in flight, tell it to self-dispose instead of registering.
     const token = mountTokens.get(leafId);
     if (token) token.cancelled = true;
     mountTokens.delete(leafId);
-    // Kind + md hook are cleared for every leaf kind (pdf/terminal used to leak leafKind).
     leafKind.delete(leafId);
     editorRefreshMd.delete(leafId);
     const ed = editors.get(leafId);
@@ -1089,8 +953,6 @@ function App() {
                 onDragEnd={() => setDragTab(null)}
               >
                 <span class="tab-num">{i() + 1}</span>
-                {/* Status glyph so a tab's agent state reads without relying on the
-                    underline colour alone (colourblind-safe). Done is omitted — it's finished. */}
                 <Show when={st() && st() !== "done"}>
                   <span
                     class="tab-st"
@@ -1244,7 +1106,6 @@ function App() {
                 </Show>
               </button>
             </div>
-            {/* Both mount; toggle with display so the tree keeps its expand state on tab switch. */}
             <div class="side-panel" style={{ display: sideTab() === "files" ? "flex" : "none" }}>
               <FileTree root={rootDir()} onOpenFile={openFileTab} statusOf={gitMark} />
             </div>
@@ -1332,7 +1193,6 @@ function App() {
             >
               <For each={sortedAgents()}>
                 {(a) => {
-                  // Unique tab/pane locator so same-name agents never look identical.
                   const ref = () => {
                     const l = locate(a.session_id);
                     const tab = l && state.tabs.find((t) => t.id === l.tabId);
@@ -1462,7 +1322,7 @@ function App() {
                     try {
                       await Promise.all(ids.map((id) => editors.get(id)?.save()));
                     } catch {
-                      return; // save failed → keep the modal open, don't discard edits
+                      return;
                     }
                     setConfirmClose(null);
                     proceed();
@@ -1518,11 +1378,6 @@ function App() {
         <CommandPalette
           commands={paletteCommands()}
           onRun={(id) => registry.run(id)}
-          // Hand focus back to the pane, as closeSearch does. Without this the palette takes
-          // the keyboard and never returns it: shortcuts still work (the keydown listener is
-          // on window) but typing goes nowhere until you click a pane. The palette closes
-          // BEFORE it runs the command, and focusLeaf focuses in a microtask, so a command
-          // that focuses something else (view.search) still wins — its microtask queues later.
           onClose={() => {
             setPaletteOpen(false);
             activate(state.activeId);
@@ -1533,9 +1388,7 @@ function App() {
   );
 }
 
-// Git changes tab inside the explorer container: staged / unstaged file lists, click to open.
 function GitChanges(props: { git: GitStatus | null; onOpenFile: (path: string) => void }) {
-  // Index status (x) is "staged"; worktree status (y) is "unstaged". Untracked ('?') is unstaged.
   const staged = () => (props.git?.files ?? []).filter((f) => f.x !== " " && f.x !== "?");
   const unstaged = () => (props.git?.files ?? []).filter((f) => f.y !== " ");
   const codeClass = (c: string) =>

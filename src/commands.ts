@@ -1,10 +1,3 @@
-//! Command registry + keymap (the backbone for every user action).
-//!
-//! Every action is a named command; a keymap maps a canonical key-combo string to a
-//! command id. Menus, a future command palette, and configurable keybindings all
-//! dispatch through here. Pure and side-effect-free (handlers do the effects), so it's
-//! unit-tested directly.
-
 export type Command = {
   id: string;
   run: () => void;
@@ -13,7 +6,6 @@ export type Command = {
 export type CommandRegistry = {
   register: (cmd: Command) => void;
   has: (id: string) => boolean;
-  /** Run a command by id; returns false if no such command is registered. */
   run: (id: string) => boolean;
   ids: () => string[];
 };
@@ -38,7 +30,6 @@ export function createCommandRegistry(): CommandRegistry {
   };
 }
 
-/** A keymap: canonical combo (e.g. "Cmd+T") -> command id (e.g. "tab.new"). */
 export type Keymap = Record<string, string>;
 
 export type KeyEventLike = {
@@ -49,7 +40,6 @@ export type KeyEventLike = {
   altKey: boolean;
 };
 
-/** Canonical, order-stable string for a key event: modifiers then key. */
 export function normalizeKey(e: KeyEventLike): string {
   const parts: string[] = [];
   if (e.metaKey) parts.push("Cmd");
@@ -60,7 +50,6 @@ export function normalizeKey(e: KeyEventLike): string {
   return parts.join("+");
 }
 
-/** Resolve a key event to a command id via the keymap, or null if unbound. */
 export function resolveBinding(keymap: Keymap, e: KeyEventLike): string | null {
   return keymap[normalizeKey(e)] ?? null;
 }

@@ -1,10 +1,3 @@
-//! OSC 7 scanner: shells announce their working directory with
-//! `ESC ] 7 ; file://host/path ST`. We watch the PTY byte stream for it so tabs can be
-//! reopened in the same cwd. Stateful because a sequence can split across reads.
-//!
-//! Best-effort: only shells configured to emit OSC 7 populate this; otherwise cwd stays
-//! unknown and the tab reopens in $HOME.
-
 const ESC: u8 = 0x1b;
 const BEL: u8 = 0x07;
 const OSC_MAX: usize = 4096;
@@ -25,7 +18,6 @@ pub struct Osc7Scanner {
 }
 
 impl Osc7Scanner {
-    /// Feed raw PTY bytes; `emit` is called with each decoded absolute path.
     pub fn feed<F: FnMut(String)>(&mut self, input: &[u8], mut emit: F) {
         for &b in input {
             match self.state {
@@ -77,11 +69,9 @@ impl Osc7Scanner {
     }
 }
 
-/// `file://host/percent/encoded/path` → decoded absolute path.
 fn parse_file_uri(bytes: &[u8]) -> Option<String> {
     let s = std::str::from_utf8(bytes).ok()?;
     let after_scheme = s.strip_prefix("file://")?;
-    // Skip the host component; the path starts at the next '/'.
     let slash = after_scheme.find('/')?;
     Some(percent_decode(&after_scheme[slash..]))
 }

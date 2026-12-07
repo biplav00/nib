@@ -1,9 +1,3 @@
-//! Lazy, expandable directory tree rooted at `props.root`.
-//!
-//! Each folder loads its children on first expand via the `list_dir` Tauri command and
-//! caches them in local signals, so re-expanding is instant. Files bubble up through
-//! `onOpenFile`. Monochrome, monospace, sharp — inline SVG for every icon, no emoji.
-
 import { For, Show, createEffect, createSignal } from "solid-js";
 import { invoke } from "@tauri-apps/api/core";
 import FileTypeIcon from "./fileIcons";
@@ -13,7 +7,6 @@ type DirEntry = { name: string; path: string; is_dir: boolean };
 type GitMark = "modified" | "added" | "untracked" | "deleted" | "dir";
 type StatusOf = (path: string, isDir: boolean) => GitMark | undefined;
 
-// Single-letter badge per git state (folders that merely contain changes get a dot).
 const MARK_BADGE: Record<GitMark, string> = {
   modified: "M",
   added: "A",
@@ -174,9 +167,6 @@ export default function FileTree(props: {
     }
   };
 
-  // Reload only when the root path value actually changes (covers initial mount).
-  // ponytail: the cwd poll re-emits an identical string every ~1.2s; without this
-  // guard load() would clear entries each tick and snap the scroll back to top.
   let lastRoot: string | undefined;
   createEffect(() => {
     const root = props.root;
