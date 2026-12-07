@@ -39,28 +39,37 @@ jobs:
       # vite build ignores TS type errors, so the type check has to run on its own.
       - run: pnpm exec tsc --noEmit
       - run: pnpm test
-      - run: pnpm build
+      # `pnpm build` runs in the rust job, via tauri build.
 
   rust:
     runs-on: ubuntu-latest
+    env:
+      # No debuginfo: smaller target dir, so faster links and cache save/restore.
+      CARGO_PROFILE_DEV_DEBUG: 0
     steps:
       - uses: actions/checkout@v4
-      # cargo test/clippy link the Tauri stack, which on Linux needs these system libs;
-      # without them `glib-sys` fails to build.
-      - name: Install Tauri system dependencies
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y \
-            libwebkit2gtk-4.1-dev \
-            libappindicator3-dev \
-            librsvg2-dev \
-            patchelf \
-            libxdo-dev
+      # Linking the Tauri stack on Linux needs webkit2gtk (and its glib deps). Cached as .debs
+      # so a warm run skips apt-get update + install (~30s).
+      - uses: awalsh128/cache-apt-pkgs-action@v1.6.3
+        with:
+          packages: libwebkit2gtk-4.1-dev
+          version: 1.0
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: clippy
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: "src-tauri -> target"
-      - run: cargo test --manifest-path src-tauri/Cargo.toml
+      # Clippy first: it fails fastest on the commonest mistakes.
       - run: cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
+      - run: cargo test --manifest-path src-tauri/Cargo.toml
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      # The real `tauri build` (minus bundling) catches what cargo alone can't, like the
+      # tauri crate and @tauri-apps/api drifting onto different minors, which broke v0.2.0.
+      # Debug profile reuses the deps `cargo test` just built; it also runs `pnpm build`.
+      - run: pnpm tauri build --debug --no-bundle
