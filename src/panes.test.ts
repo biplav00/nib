@@ -50,10 +50,10 @@ describe("closeLeaf", () => {
 describe("nextLeaf", () => {
   it("cycles through leaf ids in both directions", () => {
     let tree: Node = splitLeaf(leaf(1), 1, "row", 100, 2);
-    tree = splitLeaf(tree, 2, "row", 101, 3); // ids [1,2,3]
+    tree = splitLeaf(tree, 2, "row", 101, 3);
     expect(nextLeaf(tree, 1, 1)).toBe(2);
-    expect(nextLeaf(tree, 3, 1)).toBe(1); // wrap
-    expect(nextLeaf(tree, 1, -1)).toBe(3); // wrap back
+    expect(nextLeaf(tree, 3, 1)).toBe(1);
+    expect(nextLeaf(tree, 1, -1)).toBe(3);
   });
 });
 
@@ -61,7 +61,7 @@ describe("setRatio", () => {
   it("updates and clamps a branch ratio", () => {
     const tree = splitLeaf(leaf(1), 1, "row", 100, 2);
     expect((setRatio(tree, 100, 0.75) as any).ratio).toBe(0.75);
-    expect((setRatio(tree, 100, 2) as any).ratio).toBe(0.9); // clamped
+    expect((setRatio(tree, 100, 2) as any).ratio).toBe(0.9);
     expect((setRatio(tree, 100, -1) as any).ratio).toBe(0.1);
   });
 });

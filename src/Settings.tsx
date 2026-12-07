@@ -1,9 +1,3 @@
-//! Settings dialog: a sidebar-based layout (nav on the left, section content on the right,
-//! Zed/VS Code style). Holds a local editable copy of the user fields; "Save" builds the next
-//! Config (preserving `version`) and hands it back via onSave. Escape and a backdrop click both
-//! cancel. "Edit settings.json" opens the underlying file. The backend save is the caller's
-//! concern (see applySettings in App.tsx).
-
 import { For, Show, createSignal, onCleanup, onMount } from "solid-js";
 import { THEMES } from "./themes";
 
@@ -16,7 +10,6 @@ type Config = {
   shell: string | null;
   theme: string;
   webgl: boolean;
-  // Managed via settings.json (Zed-style); preserved verbatim across a dialog Save.
   keybindings: Record<string, string>;
   profiles: Profile[];
 };
@@ -31,7 +24,6 @@ const clampSize = (n: number): number => {
 
 type KeyGroup = { group: string; items: { label: string; keys: string[] }[] };
 
-// Nav sections. Add a section here (and a matching <Show> below) as settings grow.
 const SECTIONS = [
   { id: "appearance", label: "Appearance" },
   { id: "terminal", label: "Terminal" },
@@ -64,7 +56,6 @@ export default function Settings(props: {
       shell: trimmedShell === "" ? null : trimmedShell,
       theme: theme(),
       webgl: webgl(),
-      // Preserve settings.json-managed fields the dialog doesn't edit.
       keybindings: props.config.keybindings,
       profiles: props.config.profiles,
     });

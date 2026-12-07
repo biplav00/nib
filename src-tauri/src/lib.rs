@@ -17,15 +17,7 @@ pub fn run() {
         .plugin(tauri_plugin_clipboard_manager::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_process::init())
-        // Minimal menu: keep only the app menu (About/Quit). The default macOS menu's
-        // accelerators (Cmd+W close, Cmd+C/V/T…) would otherwise intercept our keybindings
-        // before the webview sees them, so we omit them and let JS own all shortcuts.
         .menu(|handle| {
-            // Custom Quit instead of PredefinedMenuItem::quit: the predefined item exits the
-            // process directly WITHOUT firing the webview's close-requested event, so Cmd+Q
-            // would silently destroy unsaved editor edits. This one only emits
-            // "quit-requested"; the frontend runs its dirty-check and destroys the window
-            // itself (requestAppClose in App.tsx).
             let quit = MenuItemBuilder::with_id("quit", "Quit nib")
                 .accelerator("CmdOrCtrl+Q")
                 .build(handle)?;

@@ -1,10 +1,3 @@
-//! App-managed state (ADR-0005): the session layout, as JSON in the OS data dir.
-//! Restored on launch; corrupt/missing → empty object (the UI opens a fresh tab).
-//!
-//! The state is stored as an arbitrary `serde_json::Value` so the frontend can evolve the
-//! layout shape (e.g. a pane split-tree) without any backend change — the backend just
-//! persists and returns whatever JSON it's given.
-
 use std::fs;
 use std::path::PathBuf;
 
@@ -35,7 +28,6 @@ pub fn save_state(app: AppHandle, state: Value) {
         let _ = fs::create_dir_all(dir);
     }
     if let Ok(text) = serde_json::to_string_pretty(&state) {
-        // Atomic: a torn write would parse as null on next launch and lose every tab.
         let _ = crate::fs::write_atomic(&path, text.as_bytes());
     }
 }
@@ -46,8 +38,6 @@ mod tests {
 
     #[test]
     fn arbitrary_json_round_trips() {
-        // An arbitrary, nested layout (e.g. a pane split-tree) survives serialize→parse
-        // unchanged — the backend is schema-agnostic.
         let s = json!({
             "version": 2,
             "root": {

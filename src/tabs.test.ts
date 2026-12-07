@@ -4,8 +4,8 @@ import { activeAfterClose, stepIndex } from "./tabs";
 describe("stepIndex", () => {
   it("wraps forward and backward", () => {
     expect(stepIndex(3, 0, 1)).toBe(1);
-    expect(stepIndex(3, 2, 1)).toBe(0); // wrap forward
-    expect(stepIndex(3, 0, -1)).toBe(2); // wrap backward
+    expect(stepIndex(3, 2, 1)).toBe(0);
+    expect(stepIndex(3, 0, -1)).toBe(2);
   });
 
   it("returns -1 for an empty list", () => {

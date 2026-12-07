@@ -1,17 +1,11 @@
-//! Pane tree: a tab's terminals arranged as a binary split tree. All pure and tested.
-//!
-//! Rendering computes a flat list of leaf rectangles from the tree (`layoutTree`), so the
-//! UI can key terminals by leaf id and keep them alive across splits/resizes — a split
-//! only changes rectangles, it never remounts an existing pane.
-
-export type Dir = "row" | "col"; // row = side-by-side (vertical divider); col = stacked
+export type Dir = "row" | "col";
 
 export type Leaf = { kind: "leaf"; id: number };
 export type Branch = {
   kind: "branch";
   id: number;
   dir: Dir;
-  ratio: number; // fraction given to child `a` (0..1)
+  ratio: number;
   a: Node;
   b: Node;
 };
@@ -21,7 +15,6 @@ export const leaf = (id: number): Leaf => ({ kind: "leaf", id });
 
 const clampRatio = (r: number) => Math.max(0.1, Math.min(0.9, r));
 
-/** Split `targetId` into a branch: original pane + a new leaf, focus-order a→b. */
 export function splitLeaf(
   node: Node,
   targetId: number,
@@ -40,7 +33,6 @@ export function splitLeaf(
   };
 }
 
-/** Remove a leaf; its parent branch collapses to the sibling. Null if it was the last. */
 export function closeLeaf(node: Node, targetId: number): Node | null {
   if (node.kind === "leaf") return node.id === targetId ? null : node;
   const a = closeLeaf(node.a, targetId);
@@ -51,7 +43,6 @@ export function closeLeaf(node: Node, targetId: number): Node | null {
   return { ...node, a, b };
 }
 
-/** Set a branch's split ratio (clamped), returning a new tree. */
 export function setRatio(node: Node, branchId: number, ratio: number): Node {
   if (node.kind === "leaf") return node;
   if (node.id === branchId) return { ...node, ratio: clampRatio(ratio) };
@@ -62,20 +53,16 @@ export function setRatio(node: Node, branchId: number, ratio: number): Node {
   };
 }
 
-/** All leaf ids, left-to-right / top-to-bottom (focus order). */
 export function leafIds(node: Node): number[] {
   return node.kind === "leaf" ? [node.id] : [...leafIds(node.a), ...leafIds(node.b)];
 }
 
-/** The next/previous leaf id cycling through focus order. */
 export function nextLeaf(root: Node, current: number, dir: 1 | -1): number {
   const ids = leafIds(root);
   const i = ids.indexOf(current);
   if (i < 0) return ids[0];
   return ids[(i + dir + ids.length) % ids.length];
 }
-
-// --- Geometry -------------------------------------------------------------
 
 export type Rect = { x: number; y: number; w: number; h: number };
 export type LeafRect = { id: number; rect: Rect };
@@ -84,7 +71,6 @@ export type Layout = { leaves: LeafRect[]; dividers: DividerInfo[] };
 
 const FULL: Rect = { x: 0, y: 0, w: 100, h: 100 };
 
-/** Compute each leaf's rectangle (in %) and each branch's divider from the tree. */
 export function layoutTree(node: Node, rect: Rect = FULL): Layout {
   const out: Layout = { leaves: [], dividers: [] };
   walk(node, rect, out);
