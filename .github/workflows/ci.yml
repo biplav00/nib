@@ -40,10 +40,21 @@ jobs:
       CARGO_PROFILE_DEV_DEBUG: 0
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/cache@v4
+        with:
+          path: ~/apt-archives
+          key: apt-${{ env.ImageOS }}-${{ env.ImageVersion }}
+          restore-keys: apt-${{ env.ImageOS }}-
       - name: Install Tauri system dependencies
+        timeout-minutes: 10
         run: |
+          mkdir -p ~/apt-archives/partial
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends libwebkit2gtk-4.1-dev
+          sudo apt-get install -y --no-install-recommends \
+            -o Acquire::Retries=3 -o Dir::Cache::Archives="$HOME/apt-archives" \
+            libwebkit2gtk-4.1-dev
+          sudo rm -rf ~/apt-archives/partial ~/apt-archives/lock
+          sudo chown -R "$USER" ~/apt-archives
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: clippy, rustfmt
