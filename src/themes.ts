@@ -1,10 +1,5 @@
-//! Selectable color themes. Pure data: each theme carries both an xterm.js ITheme
-//! (terminal palette) and a "chrome" palette (the app's CSS custom properties).
-//! The only side effect here is `applyChrome`, which writes those CSS variables.
-
 import type { ITheme } from "@xterm/xterm";
 
-/** The six CSS custom properties that skin the app chrome (see App.css `:root`). */
 export type Chrome = {
   bg: string;
   bar: string;
@@ -25,9 +20,6 @@ export const THEMES: Theme[] = [
   {
     id: "dark",
     label: "Mission Control",
-    // Thesis A: near-black cockpit ground, hairline structure, brand sky-blue accent. The
-    // terminal ANSI palette stays standard (programs expect it); only the shell surfaces —
-    // background / foreground / cursor / selection — align to the ink ground.
     chrome: {
       bg: "#0D0F14",
       bar: "#14171F",

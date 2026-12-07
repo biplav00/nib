@@ -1,7 +1,5 @@
 name: CI
 
-# PRs only: main only moves by merging a PR that already passed here, and release.yml
-# calls this workflow to gate a release, so a run on every push to main would repeat both.
 on:
   pull_request:
     paths-ignore:
@@ -9,7 +7,6 @@ on:
       - "docs/**"
   workflow_call:
 
-# A new push to a PR makes its running checks stale.
 concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
@@ -24,10 +21,8 @@ jobs:
           set -euo pipefail
           ver=$(node -p "require('./src-tauri/tauri.conf.json').version")
           pkg=$(node -p "require('./package.json').version")
-          # First `version =` after [package]; the [lib] section below has none.
           cargo=$(awk '/^\[package\]/{p=1;next} /^\[/{p=0} p&&/^version *=/{gsub(/[" ]/,"");sub(/^version=/,"");print;exit}' src-tauri/Cargo.toml)
           echo "tauri.conf=$ver package.json=$pkg Cargo.toml=$cargo"
-          # A DMG whose filename contradicts its in-app version is worse than no DMG.
           [ "$ver" = "$pkg" ]   || { echo "::error::tauri.conf.json $ver != package.json $pkg"; exit 1; }
           [ "$ver" = "$cargo" ] || { echo "::error::tauri.conf.json $ver != Cargo.toml $cargo"; exit 1; }
       - uses: pnpm/action-setup@v4
@@ -36,32 +31,37 @@ jobs:
           node-version: 22
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      # vite build ignores TS type errors, so the type check has to run on its own.
       - run: pnpm exec tsc --noEmit
       - run: pnpm test
-      # `pnpm build` runs in the rust job, via tauri build.
 
   rust:
     runs-on: ubuntu-latest
     env:
-      # No debuginfo: smaller target dir, so faster links and cache save/restore.
       CARGO_PROFILE_DEV_DEBUG: 0
     steps:
       - uses: actions/checkout@v4
-      # Linking the Tauri stack on Linux needs webkit2gtk (and its glib/gtk deps). Nothing
-      # here uses a tray, AppImage or xdo, so that's the whole list; skipping recommends
-      # roughly halves the install.
+      - uses: actions/cache@v4
+        with:
+          path: ~/apt-archives
+          key: apt-${{ runner.os }}-${{ hashFiles('.github/workflows/ci.yml') }}
+          restore-keys: apt-${{ runner.os }}-
       - name: Install Tauri system dependencies
+        timeout-minutes: 10
         run: |
+          mkdir -p ~/apt-archives/partial
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends libwebkit2gtk-4.1-dev
+          sudo apt-get install -y --no-install-recommends \
+            -o Acquire::Retries=3 -o Dir::Cache::Archives="$HOME/apt-archives" \
+            libwebkit2gtk-4.1-dev
+          sudo rm -rf ~/apt-archives/partial ~/apt-archives/lock
+          sudo chown -R "$USER" ~/apt-archives
       - uses: dtolnay/rust-toolchain@stable
         with:
-          components: clippy
+          components: clippy, rustfmt
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: "src-tauri -> target"
-      # Clippy first: it fails fastest on the commonest mistakes.
+      - run: cargo fmt --manifest-path src-tauri/Cargo.toml --check
       - run: cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
       - run: cargo test --manifest-path src-tauri/Cargo.toml
       - uses: pnpm/action-setup@v4
@@ -70,7 +70,4 @@ jobs:
           node-version: 22
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      # The real `tauri build` (minus bundling) catches what cargo alone can't, like the
-      # tauri crate and @tauri-apps/api drifting onto different minors, which broke v0.2.0.
-      # Debug profile reuses the deps `cargo test` just built; it also runs `pnpm build`.
       - run: pnpm tauri build --debug --no-bundle

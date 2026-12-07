@@ -1,15 +1,9 @@
-//! ⌘K-style command palette overlay. A blurred backdrop hosts a rounded card with an
-//! autofocused fuzzy-search input and a keyboard-navigable results list. The caller owns
-//! the command actions: on Enter/click the palette closes itself first, then invokes onRun.
-//! Purely presentational + local UI state — no app wiring lives here.
-
 import { For, Show, createEffect, createMemo, createSignal, onCleanup, onMount } from "solid-js";
 import type { JSXElement } from "solid-js";
 import "./commandPalette.css";
 
 export type PaletteCommand = { id: string; label: string; keys?: string[]; group?: string };
 
-// Case-insensitive subsequence test: every char of `q` appears in `text` in order.
 function subsequenceMatch(text: string, q: string): boolean {
   if (!q) return true;
   const t = text.toLowerCase();
@@ -23,7 +17,7 @@ function subsequenceMatch(text: string, q: string): boolean {
 
 export default function CommandPalette(props: {
   commands: PaletteCommand[];
-  onRun: (id: string) => void; // caller runs the command; palette should close itself first
+  onRun: (id: string) => void;
   onClose: () => void;
 }): JSXElement {
   const [query, setQuery] = createSignal("");
@@ -39,13 +33,11 @@ export default function CommandPalette(props: {
     );
   });
 
-  // Reset highlight to the first item whenever the query (hence the filtered list) changes.
   createEffect(() => {
     query();
     setSelected(0);
   });
 
-  // Keep the highlighted row scrolled into view as selection moves.
   createEffect(() => {
     const idx = selected();
     const row = listEl?.querySelector<HTMLElement>(`[data-idx="${idx}"]`);
@@ -79,7 +71,6 @@ export default function CommandPalette(props: {
   };
 
   onMount(() => {
-    // Autofocus the input; defer a tick so the overlay is mounted before focusing.
     queueMicrotask(() => inputEl?.focus());
   });
   onCleanup(() => {});

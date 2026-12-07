@@ -19,10 +19,10 @@ describe("indexGitMarks", () => {
 
   it("marks every ancestor folder of a change, and only those", () => {
     expect(mark("/repo/src", true)).toBe("dir");
-    expect(mark("/repo/src/", true)).toBe("dir"); // trailing slash tolerated
+    expect(mark("/repo/src/", true)).toBe("dir");
     expect(mark("/repo", true)).toBe("dir");
     expect(mark("/repo/lib", true)).toBeUndefined();
-    expect(mark("/repo/sr", true)).toBeUndefined(); // a name prefix is not an ancestor
+    expect(mark("/repo/sr", true)).toBeUndefined();
   });
 
   it("returns nothing for no repo", () => {

@@ -1,10 +1,3 @@
-//! Colored per-filetype icons for the file tree (Seti/Material-style).
-//!
-//! Icons come from `simple-icons` (MIT) — tree-shaken to only the ones imported here, so
-//! no runtime network and no full-pack bloat. This is the ONE place we intentionally break
-//! the monochrome-chrome rule: file-type color genuinely helps scanning (as in VS Code).
-//! Extension/filename → icon is a plain table; add a row when a new type shows up.
-
 import {
   siJavascript, siReact, siTypescript, siRust, siPython, siGo, siRuby, siJson,
   siMarkdown, siHtml5, siCss, siSass, siToml, siYaml, siGnubash, siDocker, siGit,
@@ -13,8 +6,6 @@ import {
 
 type Icon = { path: string; color: string };
 
-// simple-icons stores the official brand color, which is #000 for a few (invisible on our
-// dark chrome). Override those with a legible tone; otherwise use the brand hex.
 const ic = (si: { path: string; hex: string }, override?: string): Icon => ({
   path: si.path,
   color: override ? `#${override}` : `#${si.hex}`,
@@ -25,7 +16,6 @@ const RUST = ic(siRust, "DEA584");
 const JSON_I = ic(siJson, "CBCB41");
 const MD = ic(siMarkdown, "9DB4C0");
 
-// Full-filename matches win over extension (checked first).
 const BY_NAME: Record<string, Icon> = {
   dockerfile: ic(siDocker),
   ".gitignore": ic(siGit),
@@ -57,11 +47,10 @@ const iconFor = (name: string): Icon | undefined => {
   const lower = name.toLowerCase();
   if (BY_NAME[lower]) return BY_NAME[lower];
   const dot = lower.lastIndexOf(".");
-  if (dot <= 0) return undefined; // no ext, or a dotfile like ".env"
+  if (dot <= 0) return undefined;
   return BY_EXT[lower.slice(dot + 1)];
 };
 
-/** Generic document glyph for unknown types — stays monochrome via currentColor. */
 function GenericFile() {
   return (
     <svg class="ft-icon" width="13" height="13" viewBox="0 0 14 14" fill="none"
@@ -72,7 +61,6 @@ function GenericFile() {
   );
 }
 
-/** Colored file-type icon, falling back to the generic glyph for unrecognized files. */
 export default function FileTypeIcon(props: { name: string }) {
   const icon = iconFor(props.name);
   if (!icon) return <GenericFile />;

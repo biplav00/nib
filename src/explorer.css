@@ -1,10 +1,3 @@
-/* ============================================================
-   File explorer + viewer. Deck visual language: sharp edges,
-   monospace, MONOCHROME. No colour accents — selection/active
-   is a subtle var(--hover) tint plus brighter text only.
-   ============================================================ */
-
-/* ---------- File tree ---------- */
 .filetree {
   display: flex;
   flex-direction: column;
@@ -101,7 +94,6 @@
   font-size: 12px;
 }
 
-/* ---------- File viewer overlay ---------- */
 .viewer-backdrop {
   position: fixed;
   inset: 0;

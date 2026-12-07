@@ -1,10 +1,3 @@
-//! CodeMirror 6 editor session — the editor counterpart to terminal.ts.
-//!
-//! One `EditorSession` wraps a CM6 view mounted in a pane leaf. It loads the file, picks a
-//! language grammar lazily (only the opened file's grammar is fetched), themes itself off the
-//! active xterm palette so it matches the terminal, and saves via the `write_file` command on
-//! Cmd/Ctrl+S. Binary or over-cap (truncated) files open read-only so a save can't clobber them.
-
 import { invoke } from "@tauri-apps/api/core";
 import { Compartment, EditorState, Prec, StateEffect, StateField } from "@codemirror/state";
 import { EditorView, GutterMarker, gutter, keymap } from "@codemirror/view";
@@ -27,7 +20,6 @@ export type EditorSession = {
   setFile: (path: string) => Promise<void>;
   setFont: (family: string, size: number) => void;
   setTheme: (theme: ITheme) => void;
-  /** Re-check the disk. `poll` = periodic check: skipped for read-only files (up to 1 MB each). */
   reload: (poll?: boolean) => Promise<void>;
   language: () => string;
   cursor: () => { line: number; col: number };
@@ -45,13 +37,9 @@ export type EditorOptions = {
   onCursor?: (pos: { line: number; col: number }) => void;
   onMeta?: (meta: { language: string; indent: string }) => void;
   onExternalChange?: (info: { reloaded: boolean }) => void;
-  /// A save failed (disk full, read-only dir, permissions) with the backend's message, or
-  /// null once a save succeeds. Atomic writes mean the file is untouched on failure — the
-  /// buffer stays dirty — but the user needs to be told the save didn't land.
   onSaveError?: (message: string | null) => void;
 };
 
-/** Rough luminance test so the CM6 theme flags itself dark/light correctly. */
 function isDark(hex?: string): boolean {
   const m = /^#?([0-9a-f]{6})$/i.exec((hex ?? "").trim());
   if (!m) return true;
@@ -60,8 +48,6 @@ function isDark(hex?: string): boolean {
   return 0.2126 * r + 0.7152 * g + 0.0722 * b < 128;
 }
 
-/** Editor chrome + syntax colours derived from the terminal's ITheme, so the editor
- *  matches whatever theme the terminal is using. Syntax tags map onto the ansi palette. */
 function makeTheme(x: ITheme, family: string, size: number): Extension {
   const bg = x.background ?? "#1e1e1e";
   const fg = x.foreground ?? "#e6e6e6";
@@ -105,10 +91,6 @@ function makeTheme(x: ITheme, family: string, size: number): Extension {
   return [view, hl];
 }
 
-// --- Git change gutter -----------------------------------------------------------------
-// A thin coloured bar in the gutter marking added/modified/deleted lines vs HEAD. The diff
-// is fetched from the backend (git_file_diff) on load and after each save/reload; between
-// those it can drift as you type, which is fine — the markers refresh on the next save.
 type DiffKind = "add" | "mod" | "del";
 const setDiff = StateEffect.define<Map<number, DiffKind>>();
 const diffField = StateField.define<Map<number, DiffKind>>({
@@ -147,8 +129,6 @@ const diffGutter = [
   }),
 ];
 
-/** Lazy-load the language grammar for a filename, resolving its display name up front.
- *  `name` is the grammar's display name ("TypeScript", …) or "Plain Text" if none matches. */
 async function langFor(path: string): Promise<{ name: string; ext: Extension }> {
   const file = path.replace(/\/+$/, "").split("/").pop() ?? path;
   const desc = LanguageDescription.matchFilename(languages, file);
@@ -161,7 +141,6 @@ async function langFor(path: string): Promise<{ name: string; ext: Extension }> 
   }
 }
 
-/** Cheap indentation heuristic: scan a few indented lines and report tabs vs spaces. */
 function detectIndent(doc: string): string {
   const lines = doc.split("\n");
   let checked = 0;
@@ -173,11 +152,10 @@ function detectIndent(doc: string): string {
   return "Spaces 2";
 }
 
-/** Open a file in a CM6 editor mounted inside `parent`. */
 export async function openEditor(parent: HTMLElement, opts: EditorOptions): Promise<EditorSession> {
   const themeC = new Compartment();
   const langC = new Compartment();
-  const sepC = new Compartment(); // line separator: CRLF files must save as CRLF
+  const sepC = new Compartment();
   const sepFor = (text: string) => (isCrlf(text) ? EditorState.lineSeparator.of("\r\n") : []);
   const editC = new Compartment();
 
@@ -198,15 +176,11 @@ export async function openEditor(parent: HTMLElement, opts: EditorOptions): Prom
   };
 
   const first = await invoke<FileContent>("read_file", { path: curPath });
-  // Read-only for binary or truncated files: editing+saving would corrupt/truncate them.
   const readonly = (f: FileContent) => f.binary || f.truncated;
   const docOf = (f: FileContent) => (f.binary ? "Binary file — not shown" : f.content);
 
-  // What we currently believe is on disk — used to detect external edits (see reload()).
   let loaded = docOf(first);
 
-  // Fetch the per-line git diff for the current file and paint the gutter. Best-effort:
-  // silently clears the markers when the file isn't tracked / not in a repo.
   const refreshDiff = async () => {
     try {
       const lines = await invoke<{ line: number; kind: DiffKind }[]>("git_file_diff", {
@@ -220,34 +194,27 @@ export async function openEditor(parent: HTMLElement, opts: EditorOptions): Prom
     }
   };
 
-  // The user saw "changed on disk" and pressed save anyway: the next save overwrites on purpose.
   let conflictSeen = false;
   const flagConflict = () => {
     conflictSeen = true;
     opts.onExternalChange?.({ reloaded: false });
   };
   const save = async () => {
-    if (!editableNow) return; // no-op for read-only (binary/truncated) files
-    // Re-read before writing: an agent in the next pane may have changed the file since we
-    // loaded it, and the window never lost focus, so nothing else would have noticed.
+    if (!editableNow) return;
     const disk = await invoke<FileContent>("read_file", { path: curPath }).then(docOf, () => null);
     if (!canOverwrite(disk, loaded, conflictSeen)) {
       flagConflict();
-      // Reject so a Save-all on quit/close aborts instead of discarding this buffer.
       throw new Error(`${curPath} changed on disk; save again to overwrite`);
     }
     const written = view.state.doc.toString();
     try {
       await invoke("write_file", { path: curPath, content: written });
     } catch (e) {
-      // Report the failure, then re-throw so the quit/close Save-all path still sees the
-      // rejection and aborts instead of discarding the buffer. Bookkeeping below is skipped,
-      // so dirty stays true and `loaded` keeps pointing at what's really on disk.
       opts.onSaveError?.(String(e));
       throw e;
     }
     opts.onSaveError?.(null);
-    if (conflictSeen) opts.onExternalChange?.({ reloaded: true }); // clears the conflict pill
+    if (conflictSeen) opts.onExternalChange?.({ reloaded: true });
     conflictSeen = false;
     loaded = written;
     setDirty(view.state.doc.toString() !== written);
@@ -278,8 +245,6 @@ export async function openEditor(parent: HTMLElement, opts: EditorOptions): Prom
           {
             key: "Mod-s",
             preventDefault: true,
-            // ponytail: console-only failure report until App.tsx grows real error UI;
-            // the important part is the rejection is observed, not dropped on the floor.
             run: () => (save().catch((e) => console.error(`save failed: ${curPath}`, e)), true),
           },
         ]),
@@ -311,19 +276,15 @@ export async function openEditor(parent: HTMLElement, opts: EditorOptions): Prom
   const rebuildTheme = () =>
     view.dispatch({ effects: themeC.reconfigure(makeTheme(curTheme, family, size)) });
 
-  // Detect a file changed on disk by another program. If our buffer is clean we refresh it;
-  // if it has unsaved edits we don't touch it (a real conflict) and just report it.
   const reload = async (poll = false) => {
     if (poll && !editableNow) return;
     const f = await invoke<FileContent>("read_file", { path: curPath });
     const disk = docOf(f);
-    if (disk === loaded) return; // no external change
+    if (disk === loaded) return;
     if (dirty) {
-      // Unsaved edits vs a changed disk file — leave the buffer alone, warn the caller.
       opts.onExternalChange?.({ reloaded: false });
       return;
     }
-    // Separator first, in its own transaction: the insert below is split by the CURRENT one.
     view.dispatch({ effects: sepC.reconfigure(sepFor(disk)) });
     view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: disk } });
     loaded = disk;
@@ -332,7 +293,6 @@ export async function openEditor(parent: HTMLElement, opts: EditorOptions): Prom
     void refreshDiff();
   };
 
-  // When the user tabs back to the app, re-check the file for external edits (best-effort).
   const onWindowFocus = () => {
     void reload().catch(() => {});
   };
