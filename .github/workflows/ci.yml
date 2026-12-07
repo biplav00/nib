@@ -48,12 +48,13 @@ jobs:
       CARGO_PROFILE_DEV_DEBUG: 0
     steps:
       - uses: actions/checkout@v4
-      # Linking the Tauri stack on Linux needs webkit2gtk (and its glib deps). Cached as .debs
-      # so a warm run skips apt-get update + install (~30s).
-      - uses: awalsh128/cache-apt-pkgs-action@v1.6.3
-        with:
-          packages: libwebkit2gtk-4.1-dev
-          version: 1.0
+      # Linking the Tauri stack on Linux needs webkit2gtk (and its glib/gtk deps). Nothing
+      # here uses a tray, AppImage or xdo, so that's the whole list; skipping recommends
+      # roughly halves the install.
+      - name: Install Tauri system dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libwebkit2gtk-4.1-dev
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: clippy
