@@ -40,7 +40,10 @@ pub struct Activity {
 
 impl Default for Activity {
     fn default() -> Self {
-        Self { last_output: Instant::now(), tail: Vec::new() }
+        Self {
+            last_output: Instant::now(),
+            tail: Vec::new(),
+        }
     }
 }
 
@@ -123,7 +126,12 @@ pub fn create_session(
 ) -> Result<SessionId, String> {
     let pty_system = native_pty_system();
     let pair = pty_system
-        .openpty(PtySize { rows, cols, pixel_width: 0, pixel_height: 0 })
+        .openpty(PtySize {
+            rows,
+            cols,
+            pixel_width: 0,
+            pixel_height: 0,
+        })
         .map_err(|e| e.to_string())?;
 
     let (detected, default_args) = default_shell();
@@ -267,9 +275,9 @@ pub fn create_session(
     let mut inner = registry.0.lock().unwrap();
     inner.next_id += 1;
     let id = inner.next_id;
-    inner
-        .sessions
-        .insert(id, Session {
+    inner.sessions.insert(
+        id,
+        Session {
             input: input_tx,
             master: pair.master,
             killer,
@@ -278,7 +286,8 @@ pub fn create_session(
             in_flight,
             closed,
             pending: pending_s,
-        });
+        },
+    );
     Ok(id)
 }
 
@@ -324,7 +333,12 @@ pub fn resize_pty(
     let inner = registry.0.lock().unwrap();
     if let Some(s) = inner.sessions.get(&id) {
         s.master
-            .resize(PtySize { rows, cols, pixel_width: 0, pixel_height: 0 })
+            .resize(PtySize {
+                rows,
+                cols,
+                pixel_width: 0,
+                pixel_height: 0,
+            })
             .map_err(|e| e.to_string())?;
     }
     Ok(())
@@ -346,7 +360,10 @@ pub fn session_cwd(registry: State<Registry>, id: SessionId) -> Option<String> {
     let (fg_pid, osc7) = {
         let inner = registry.0.lock().unwrap();
         let s = inner.sessions.get(&id)?;
-        let pair = (s.master.process_group_leader(), s.cwd.lock().unwrap().clone());
+        let pair = (
+            s.master.process_group_leader(),
+            s.cwd.lock().unwrap().clone(),
+        );
         pair
     };
     fg_pid.and_then(cwd_of_pid).or(osc7)

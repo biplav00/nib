@@ -21,7 +21,12 @@ pub struct GitStatus {
 }
 
 fn run(dir: &str, args: &[&str]) -> Option<String> {
-    let out = Command::new("git").arg("-C").arg(dir).args(args).output().ok()?;
+    let out = Command::new("git")
+        .arg("-C")
+        .arg(dir)
+        .args(args)
+        .output()
+        .ok()?;
     if out.status.success() {
         Some(String::from_utf8_lossy(&out.stdout).into_owned())
     } else {
@@ -97,10 +102,20 @@ pub fn git_status(path: String) -> GitStatus {
         return GitStatus::default();
     };
     let root = root.trim().to_string();
-    let Some(out) =
-        run(&dir, &["status", "--porcelain=v1", "-b", "-z", "--untracked-files=all"])
-    else {
-        return GitStatus { root: Some(root), ..Default::default() };
+    let Some(out) = run(
+        &dir,
+        &[
+            "status",
+            "--porcelain=v1",
+            "-b",
+            "-z",
+            "--untracked-files=all",
+        ],
+    ) else {
+        return GitStatus {
+            root: Some(root),
+            ..Default::default()
+        };
     };
     let mut st = parse_porcelain(&out, &root);
     st.root = Some(root);
@@ -135,7 +150,10 @@ fn parse_diff(stdout: &str) -> Vec<DiffLine> {
         let start: u32 = it.next().and_then(|s| s.trim().parse().ok()).unwrap_or(0);
         let new_count: u32 = it.next().and_then(|s| s.trim().parse().ok()).unwrap_or(1);
         if new_count == 0 {
-            out.push(DiffLine { line: start.max(1), kind: "del" });
+            out.push(DiffLine {
+                line: start.max(1),
+                kind: "del",
+            });
         } else {
             let kind = if old_count == 0 { "add" } else { "mod" };
             for l in start..start + new_count {
@@ -154,7 +172,16 @@ pub fn git_file_diff(path: String) -> Vec<DiffLine> {
     };
     let Some(out) = run(
         dir,
-        &["--no-pager", "diff", "--no-ext-diff", "--no-color", "-U0", "HEAD", "--", &file],
+        &[
+            "--no-pager",
+            "diff",
+            "--no-ext-diff",
+            "--no-color",
+            "-U0",
+            "HEAD",
+            "--",
+            &file,
+        ],
     ) else {
         return Vec::new();
     };
@@ -197,7 +224,12 @@ mod tests {
 
         std::fs::write(&file, "one\nTWO\nthree\n").unwrap();
         let diff = git_file_diff(path);
-        assert_eq!(diff.len(), 1, "expected one changed line, got {}", diff.len());
+        assert_eq!(
+            diff.len(),
+            1,
+            "expected one changed line, got {}",
+            diff.len()
+        );
         assert_eq!((diff[0].line, diff[0].kind), (2, "mod"));
 
         let _ = std::fs::remove_dir_all(&dir);

@@ -172,7 +172,10 @@ mod tests {
         ];
         sort_entries(&mut entries);
         let order: Vec<&str> = entries.iter().map(|e| e.name.as_str()).collect();
-        assert_eq!(order, ["alpha", "Bravo", "apple.txt", "beta.txt", "Zebra.txt"]);
+        assert_eq!(
+            order,
+            ["alpha", "Bravo", "apple.txt", "beta.txt", "Zebra.txt"]
+        );
     }
 
     #[test]
@@ -224,7 +227,11 @@ mod tests {
         let dir = scratch_dir("roundtrip");
         let path = dir.join("save.txt");
         fs::write(&path, "old").unwrap();
-        write_file(path.to_string_lossy().into_owned(), "new content ✓".to_string()).unwrap();
+        write_file(
+            path.to_string_lossy().into_owned(),
+            "new content ✓".to_string(),
+        )
+        .unwrap();
         assert_eq!(fs::read_to_string(&path).unwrap(), "new content ✓");
         assert!(!dir.join(".save.txt.nib-tmp").exists());
         fs::remove_dir_all(&dir).unwrap();
@@ -276,8 +283,18 @@ mod tests {
         fs::write(&real, "original").unwrap();
         symlink(&real, &link).unwrap();
         write_file(link.to_string_lossy().into_owned(), "edited".to_string()).unwrap();
-        assert_eq!(fs::read_to_string(&real).unwrap(), "edited", "edit didn't reach real file");
-        assert!(fs::symlink_metadata(&link).unwrap().file_type().is_symlink(), "link destroyed");
+        assert_eq!(
+            fs::read_to_string(&real).unwrap(),
+            "edited",
+            "edit didn't reach real file"
+        );
+        assert!(
+            fs::symlink_metadata(&link)
+                .unwrap()
+                .file_type()
+                .is_symlink(),
+            "link destroyed"
+        );
         fs::remove_dir_all(&dir).unwrap();
     }
 
@@ -291,7 +308,10 @@ mod tests {
         fs::write(&path, &data).unwrap();
         let got = read_file(path.to_string_lossy().into_owned()).unwrap();
         assert!(got.truncated);
-        assert!(!got.binary, "valid UTF-8 shown as binary because of a split codepoint");
+        assert!(
+            !got.binary,
+            "valid UTF-8 shown as binary because of a split codepoint"
+        );
         assert!(got.content.starts_with("aaa"));
         fs::remove_dir_all(&dir).unwrap();
     }

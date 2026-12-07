@@ -13,13 +13,29 @@ const AGENTS: &[&str] = &[
 ];
 
 const BLOCK_PATTERNS: &[&str] = &[
-    "(y/n)", "[y/n]", "y/n]", "yes/no", "do you want to proceed", "do you want to continue",
-    "continue?", "proceed?", "press enter to continue", "overwrite?", "(yes/no)",
+    "(y/n)",
+    "[y/n]",
+    "y/n]",
+    "yes/no",
+    "do you want to proceed",
+    "do you want to continue",
+    "continue?",
+    "proceed?",
+    "press enter to continue",
+    "overwrite?",
+    "(yes/no)",
 ];
 
 const WORK_PATTERNS: &[&str] = &[
-    "esc to interrupt", "esc to cancel", "ctrl+c to cancel", "ctrl-c to cancel",
-    "esc to stop", "thinking", "generating", "working…", "working...",
+    "esc to interrupt",
+    "esc to cancel",
+    "ctrl+c to cancel",
+    "ctrl-c to cancel",
+    "esc to stop",
+    "thinking",
+    "generating",
+    "working…",
+    "working...",
 ];
 
 const SPINNER_FRAMES: &[char] = &[
@@ -52,7 +68,10 @@ pub struct AgentInfo {
 fn agent_for(comm: &str) -> Option<&'static str> {
     let base = comm.trim().trim_start_matches('-');
     let base = base.rsplit('/').next().unwrap_or(base);
-    AGENTS.iter().copied().find(|a| base.eq_ignore_ascii_case(a))
+    AGENTS
+        .iter()
+        .copied()
+        .find(|a| base.eq_ignore_ascii_case(a))
 }
 
 fn drop_leading_orphan_csi(bytes: &[u8]) -> &[u8] {
@@ -213,7 +232,8 @@ fn status_of(quiet: Duration, region: &str, title: &str) -> Status {
 
 fn says_working(region: &str, title: &str) -> bool {
     let claims = |s: &str| {
-        WORK_PATTERNS.iter().any(|p| s.contains(p)) || s.chars().any(|c| SPINNER_FRAMES.contains(&c))
+        WORK_PATTERNS.iter().any(|p| s.contains(p))
+            || s.chars().any(|c| SPINNER_FRAMES.contains(&c))
     };
     claims(region) || claims(&title.to_lowercase())
 }
@@ -232,7 +252,11 @@ fn comm_for_pids(pids: &[i32]) -> HashMap<i32, String> {
     if pids.is_empty() {
         return out;
     }
-    let list = pids.iter().map(i32::to_string).collect::<Vec<_>>().join(",");
+    let list = pids
+        .iter()
+        .map(i32::to_string)
+        .collect::<Vec<_>>()
+        .join(",");
     if let Ok(o) = std::process::Command::new("ps")
         .args(["-o", "pid=,comm=", "-p", &list])
         .output()
@@ -297,13 +321,16 @@ pub fn spawn_monitor(app: AppHandle) {
                     Some((prev, ms)) if *prev == status => *ms,
                     _ => now_ms,
                 };
-                live.insert(p.id, AgentInfo {
-                    session_id: p.id,
-                    name: name.to_string(),
-                    status,
-                    cwd: p.cwd.clone(),
-                    status_since_ms: since,
-                });
+                live.insert(
+                    p.id,
+                    AgentInfo {
+                        session_id: p.id,
+                        name: name.to_string(),
+                        status,
+                        cwd: p.cwd.clone(),
+                        status_since_ms: since,
+                    },
+                );
             }
             idle_pending.retain(|id, _| live.contains_key(id));
             reconcile_done(&prev_live, &live, &mut done, now, now_ms);
@@ -328,9 +355,8 @@ pub fn spawn_monitor(app: AppHandle) {
 #[cfg(test)]
 mod tests {
     use super::{
-        debounce_idle, osc_title, prompt_region,
-        agent_for, reconcile_done, status_of, strip_ansi, AgentInfo, Status,
-        DONE_LINGER, MAX_COL, WORKING_WINDOW,
+        agent_for, debounce_idle, osc_title, prompt_region, reconcile_done, status_of, strip_ansi,
+        AgentInfo, Status, DONE_LINGER, MAX_COL, WORKING_WINDOW,
     };
     use crate::pty::SessionId;
     use std::collections::HashMap;
@@ -375,25 +401,40 @@ mod tests {
 
     #[test]
     fn strips_decapitated_csi_at_tail_start() {
-        assert_eq!(strip_ansi(b";189;147;249mOpus 4.8 (1M context)"), "Opus 4.8 (1M context)");
+        assert_eq!(
+            strip_ansi(b";189;147;249mOpus 4.8 (1M context)"),
+            "Opus 4.8 (1M context)"
+        );
         assert_eq!(strip_ansi(b"[38;2;0;0;0mtext"), "text");
         assert_eq!(strip_ansi(b"12packages installed"), "12packages installed");
     }
 
     #[test]
     fn status_working_when_recent() {
-        assert_eq!(status_of(Duration::from_millis(100), "generating...", ""), Status::Working);
+        assert_eq!(
+            status_of(Duration::from_millis(100), "generating...", ""),
+            Status::Working
+        );
     }
 
     #[test]
     fn status_idle_when_quiet_at_prompt() {
-        assert_eq!(status_of(WORKING_WINDOW + Duration::from_secs(1), "$ ", ""), Status::Idle);
+        assert_eq!(
+            status_of(WORKING_WINDOW + Duration::from_secs(1), "$ ", ""),
+            Status::Idle
+        );
     }
 
     #[test]
     fn status_blocked_beats_recent_output() {
-        assert_eq!(status_of(Duration::from_millis(50), "continue? (y/n)", ""), Status::Blocked);
-        assert_eq!(status_of(Duration::from_secs(9), "overwrite?", ""), Status::Blocked);
+        assert_eq!(
+            status_of(Duration::from_millis(50), "continue? (y/n)", ""),
+            Status::Blocked
+        );
+        assert_eq!(
+            status_of(Duration::from_secs(9), "overwrite?", ""),
+            Status::Blocked
+        );
     }
 
     #[test]
@@ -436,7 +477,10 @@ mod tests {
     #[test]
     fn quiet_agent_claiming_nothing_is_idle() {
         let region = prompt_region("│ > Try \"fix the lint errors\"".as_bytes());
-        assert_eq!(status_of(WORKING_WINDOW + Duration::from_secs(1), &region, ""), Status::Idle);
+        assert_eq!(
+            status_of(WORKING_WINDOW + Duration::from_secs(1), &region, ""),
+            Status::Idle
+        );
     }
 
     #[test]
@@ -444,7 +488,10 @@ mod tests {
         let region = prompt_region(
             "│ Do you want to proceed? │\n│ ❯ 1. Yes │\n(esc to interrupt)".as_bytes(),
         );
-        assert_eq!(status_of(Duration::from_millis(10), &region, ""), Status::Blocked);
+        assert_eq!(
+            status_of(Duration::from_millis(10), &region, ""),
+            Status::Blocked
+        );
     }
 
     #[test]
@@ -459,8 +506,14 @@ mod tests {
         let tail = b"Continue? (y/n)\ny\nReading files\nEditing src/main.rs\nRunning tests\n\
                      All tests passed\nWriting summary\nDone with step 1\n";
         let region = prompt_region(tail);
-        assert!(!region.contains("(y/n)"), "answered prompt still in region: {region:?}");
-        assert_eq!(status_of(Duration::from_millis(50), &region, ""), Status::Working);
+        assert!(
+            !region.contains("(y/n)"),
+            "answered prompt still in region: {region:?}"
+        );
+        assert_eq!(
+            status_of(Duration::from_millis(50), &region, ""),
+            Status::Working
+        );
     }
 
     #[test]
@@ -469,7 +522,10 @@ mod tests {
                     │  ❯ 1. Yes              │\n│    2. No               │\n╰────────────────────────╯\n"
             .as_bytes();
         let region = prompt_region(tail);
-        assert_eq!(status_of(Duration::from_millis(50), &region, ""), Status::Blocked);
+        assert_eq!(
+            status_of(Duration::from_millis(50), &region, ""),
+            Status::Blocked
+        );
     }
 
     #[test]
@@ -479,7 +535,10 @@ mod tests {
             tail.push_str(&format!("step {i} complete\n"));
         }
         let region = prompt_region(tail.as_bytes());
-        assert_eq!(status_of(Duration::from_millis(50), &region, ""), Status::Working);
+        assert_eq!(
+            status_of(Duration::from_millis(50), &region, ""),
+            Status::Working
+        );
     }
 
     #[test]
@@ -548,16 +607,31 @@ mod tests {
     #[test]
     fn working_to_idle_is_held_one_poll_then_released() {
         let mut p = 0u8;
-        assert_eq!(debounce_idle(Some(Status::Working), Status::Idle, &mut p), Status::Working);
-        assert_eq!(debounce_idle(Some(Status::Working), Status::Idle, &mut p), Status::Idle);
+        assert_eq!(
+            debounce_idle(Some(Status::Working), Status::Idle, &mut p),
+            Status::Working
+        );
+        assert_eq!(
+            debounce_idle(Some(Status::Working), Status::Idle, &mut p),
+            Status::Idle
+        );
 
         let mut p = 0u8;
         debounce_idle(Some(Status::Working), Status::Idle, &mut p);
-        assert_eq!(debounce_idle(Some(Status::Working), Status::Working, &mut p), Status::Working);
+        assert_eq!(
+            debounce_idle(Some(Status::Working), Status::Working, &mut p),
+            Status::Working
+        );
         assert_eq!(p, 0);
 
         let mut p = 0u8;
-        assert_eq!(debounce_idle(Some(Status::Idle), Status::Idle, &mut p), Status::Idle);
-        assert_eq!(debounce_idle(Some(Status::Working), Status::Blocked, &mut p), Status::Blocked);
+        assert_eq!(
+            debounce_idle(Some(Status::Idle), Status::Idle, &mut p),
+            Status::Idle
+        );
+        assert_eq!(
+            debounce_idle(Some(Status::Working), Status::Blocked, &mut p),
+            Status::Blocked
+        );
     }
 }
