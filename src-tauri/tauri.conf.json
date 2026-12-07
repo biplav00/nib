@@ -29,8 +29,15 @@
       }
     }
   },
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDhEQ0U0MzZBMDRGODQxNTIKUldSU1FmZ0Vha1BPalFoL0c1RzRVZzg5WUtRekNWWmhjL1I4OTd3N3JGR0U5Mlh1NS84bGI1cUcK",
+      "endpoints": ["https://github.com/biplav00/nib/releases/latest/download/latest.json"]
+    }
+  },
   "bundle": {
     "active": true,
+    "createUpdaterArtifacts": true,
     "targets": "all",
     "icon": [
       "icons/32x32.png",
