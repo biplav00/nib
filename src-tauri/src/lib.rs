@@ -15,6 +15,8 @@ pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_clipboard_manager::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
+        .plugin(tauri_plugin_process::init())
         // Minimal menu: keep only the app menu (About/Quit). The default macOS menu's
         // accelerators (Cmd+W close, Cmd+C/V/T…) would otherwise intercept our keybindings
         // before the webview sees them, so we omit them and let JS own all shortcuts.

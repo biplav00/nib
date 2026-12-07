@@ -13,6 +13,8 @@ import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { readText, writeText } from "@tauri-apps/plugin-clipboard-manager";
 import { openPath } from "@tauri-apps/plugin-opener";
+import { check, type Update } from "@tauri-apps/plugin-updater";
+import { relaunch } from "@tauri-apps/plugin-process";
 import { homeDir } from "@tauri-apps/api/path";
 import {
   createCommandRegistry,
@@ -260,6 +262,27 @@ function App() {
     const name = dirty.length === 1 ? dirtyName(dirty[0]) : `${dirty.length} files`;
     // Persist first: the debounce/5s timer would otherwise drop the last few seconds of changes.
     confirmDirty(name, dirty, () => void persist().finally(() => getCurrentWindow().destroy()));
+  };
+
+  // --- In-app update: checked once per launch against the GitHub release's latest.json ---
+  const [update, setUpdate] = createSignal<Update | null>(null);
+  const [updating, setUpdating] = createSignal(false);
+  const installUpdate = (u: Update) => {
+    const dirty = state.tabs.flatMap((t) => leafIds(t.root)).filter((id) => dirtyLeaves().has(id));
+    const name = dirty.length === 1 ? dirtyName(dirty[0]) : `${dirty.length} files`;
+    // Restarting drops unsaved edits, so it goes through the same guard as quit.
+    confirmDirty(name, dirty, async () => {
+      setUpdating(true);
+      try {
+        await u.downloadAndInstall();
+        await persist();
+        await relaunch();
+      } catch (e) {
+        console.error("update failed", e);
+        setUpdating(false);
+        setUpdate(null);
+      }
+    });
   };
 
   // --- File explorer ---
@@ -736,6 +759,9 @@ function App() {
     // Hot-reload when settings.json changes on disk (external edit or our own save).
     const unlistenCfg = await listen<Config>("config-changed", (e) => applyLive(e.payload));
     onCleanup(unlistenCfg);
+
+    // Offline / dev builds / no release yet: stay quiet, it's not worth an error.
+    check().then(setUpdate, () => {});
 
     const tick = window.setInterval(() => setNow(Date.now()), 1000);
     onCleanup(() => window.clearInterval(tick));
@@ -1443,6 +1469,33 @@ function App() {
                   }}
                 >
                   Save
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+      </Show>
+
+      <Show when={update()}>
+        {(u) => (
+          <div class="modal-backdrop" onMouseDown={() => !updating() && setUpdate(null)}>
+            <div class="modal" onMouseDown={(e) => e.stopPropagation()}>
+              <div class="modal-title">Update available</div>
+              <div class="modal-hint" style={{ "margin-bottom": "16px" }}>
+                nib {u().version} is available (you have {u().currentVersion}).
+              </div>
+              <div class="modal-actions">
+                <span class="modal-spring" />
+                <button type="button" class="modal-btn" disabled={updating()} onClick={() => setUpdate(null)}>
+                  Later
+                </button>
+                <button
+                  type="button"
+                  class="modal-btn primary"
+                  disabled={updating()}
+                  onClick={() => installUpdate(u())}
+                >
+                  {updating() ? "Updating…" : "Install & Restart"}
                 </button>
               </div>
             </div>
