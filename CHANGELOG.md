@@ -5,6 +5,14 @@ All notable changes to this project are documented here.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.2.0](https://github.com/biplav00/nib/compare/v0.1.5...v0.2.0) (2026-12-07)
+
+
+### Features
+
+* **updater:** check github releases for updates and install in-app ([8eafc84](https://github.com/biplav00/nib/commit/8eafc847862e522027bc8e0ef8624e3ca1ef953c))
+* **updater:** check github releases for updates and install in-app ([b9306cb](https://github.com/biplav00/nib/commit/b9306cbbbaba529efa23840a8be24c8ffb44b67a))
+
 ## [0.1.5](https://github.com/biplav00/nib/compare/v0.1.4...v0.1.5) (2026-12-06)
 
 
